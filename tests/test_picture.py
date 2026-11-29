@@ -199,12 +199,13 @@ def panel_checks():
             "c.1.me.shutter.mode": "manual", "c.1.me.shutter.mode.list": "auto,manual,slow",
             "c.1.me.shutter": "1/60", "c.1.me.shutter.list": "1/30,1/60,1/120",
             "c.1.wb": "kelvin", "c.1.wb.list": "auto,daylight,kelvin", "c.1.wb.kelvin": "4000",
-            "c.1.wb.kelvin.min": "2000", "c.1.wb.kelvin.max": "15000"}  # fmt: skip
+            "c.1.wb.kelvin.min": "2000", "c.1.wb.kelvin.max": "15000",
+            "c.1.ac": "0", "c.1.ac.min": "-5", "c.1.ac.max": "5"}  # fmt: skip
     p.update_state(info)
     boxes, combos, sliders = (p.grid_box.findChildren(t) for t in (QCheckBox, QComboBox, QSlider))
     check("gain and iris get Auto boxes, no drop-downs for them", len(boxes) == 2, len(boxes))
     check("shutter and colour temp keep only their mode drop-downs", sorted(c.count() for c in combos) == [3, 3], [c.count() for c in combos])
-    check("four sliders: gain, iris, shutter, colour temp", len(sliders) == 4, len(sliders))
+    check("five sliders: gain, iris, shutter, colour temp, sharpness", len(sliders) == 5, len(sliders))
     gain_box = next(b for b in boxes if b.isChecked())
     gain_slider = next(s for s in sliders if not s.isEnabled())
     check("gain on auto: ticked, slider off", gain_box.isChecked() and gain_slider.maximum() == 2)
@@ -214,6 +215,22 @@ def panel_checks():
     check("shutter list slider starts at the camera's value", shutter.value() == 1)
     shutter.setValue(2)
     check("moving the shutter slider sends the choice", api.sent[-1] == ("me.shutter", "1/120"), api.sent)
+    from PySide6.QtWidgets import QPushButton
+
+    def press(sl, text):
+        next(b for b in sl.parentWidget().findChildren(QPushButton) if b.text() == text).click()
+
+    kelvin = next(s for s in sliders if s.maximum() == 15000)
+    press(kelvin, "+")
+    check("+ on colour temp steps 100 K", api.sent[-1] == ("wb.kelvin", 4100), api.sent)
+    press(kelvin, "−")
+    press(kelvin, "−")
+    check("- steps back", api.sent[-1] == ("wb.kelvin", 3900), api.sent)
+    sharp = next(s for s in sliders if s.maximum() == 5)
+    press(sharp, "+")
+    check("+ on sharpness", api.sent[-1] == ("ac", 1), api.sent)
+    press(gain_slider, "+")  # gain list slider is index 0 ("0") after unticking Auto; "+" moves to the next choice
+    check("+ on gain steps one choice", api.sent[-1] == ("me.gain", "30"), api.sent)
     iris_box = next(b for b in boxes if b is not gain_box)
     iris_box.click()
     check("ticking iris Auto sends its mode key", api.sent[-1] == ("me.diaphragm.mode", "auto"), api.sent)
