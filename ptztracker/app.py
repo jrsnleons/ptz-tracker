@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import canon_http, keys, motion, picture, platform_paths
+from . import canon_http, gostream, keys, motion, picture, platform_paths
 from .remote_ui import RemoteControl
 from . import ptz as ptzmod
 from .detector import HeadDetector, default_model_path
@@ -1569,6 +1569,8 @@ class MainWindow(UpdateMixin, QMainWindow):
             return False
         elif action.startswith("preset_"):
             self.preset(keys.preset_slot(action, self.bank), store=True if store else None)
+        elif action == "gostream_auto":
+            gostream.auto(self.cfg["gostream_ip"])
         else:
             self._press_actions()[action]()
         return True

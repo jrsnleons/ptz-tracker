@@ -30,6 +30,7 @@ ACTIONS = [
     ("zoom_slower", "Zoom slower", PRESS, ["F"]),
     ("zoom_faster", "Zoom faster", PRESS, ["G"]),
     ("bank", "Next preset bank", PRESS, []),
+    ("gostream_auto", "GoStream AUTO", PRESS, ["F1"]),
 ] + [(f"preset_{i}", f"Recall preset {i}", PRESS, [str((i % 10))]) for i in range(1, 11)]  # fmt: skip
 
 LABELS = {a: label for a, label, _, _ in ACTIONS}

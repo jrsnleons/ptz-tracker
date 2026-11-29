@@ -23,6 +23,7 @@ DEFAULT_CONFIG = {
     "webcam_index": 0,
     "control": "Canon API",
     "camera_ip": "192.168.254.122",  # LWNRA-PTZ_CAM (Canon CR-N300) on the church network
+    "gostream_ip": "192.168.254.123",  # GoStream switcher; the gostream_auto key presses its AUTO button
     "camera_user": "",  # the camera's web login, for the Canon API
     "camera_password": "",
     "visca_port": 52381,
