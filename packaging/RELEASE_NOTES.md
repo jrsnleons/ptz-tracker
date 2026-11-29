@@ -1,6 +1,16 @@
-## PTZ Tracker 1.4.0
+## PTZ Tracker 1.5.0
 
 ### What's new
+- **Canon API control.** A new *Control* choice drives the CR-N300 the way Canon's Remote Camera Control Application does, over the camera's own web API. Enter the camera's web login in *Settings → Camera* if it asks for one. Existing setups keep their current control choice; NDI PTZ and VISCA still work.
+- **Speeds like Canon's app.** Pan / tilt goes in 16 steps and zoom from 1 to 100 %. **V / B** step pan/tilt down / up and **F / G** step zoom. The five speed stops are gone; 1.4 settings start at the nearest step. *Focus once*, *Go to stage shot* and *Next preset bank* no longer have a key by default (set one in *Settings → Shortcuts* if you want it).
+- **Camera presets.** The preset grid shows the names saved in the camera. Right-click a preset → *Recall speed…* to set how fast it moves there, or to store over that slot.
+- **Picture on the main window.** Iris, gain, ND, shutter, colour temperature, shooting mode and light metering, built from what the camera reports. *Settings → Picture* stays for NDI PTZ / VISCA.
+- **Move from the video.** Drag shows an arrow and its length sets the speed; a click turns the camera to that spot. A checkbox under Manual turns both off.
+- **GoStream AUTO key (F1).** One key presses the switcher's AUTO button (preview to program) without GoStream Control open.
+- **Phone remote:** *Slower* / *Faster* with the real speeds.
+- Manual moves now start at full speed, and the Canon connection is kept open instead of reconnecting for each command.
+
+### In 1.4.0
 - **Separate speed sliders for Pan / tilt and Zoom.** The Manual panel now has two sliders instead of the 1-5 speed buttons, so you can set pan/tilt and zoom speed on their own, to any value you like.
 - **Z and C still work.** They (and the speed buttons on the phone remote) move both sliders to the next of five speed stops: Crawl, Slow, Medium, Fast, Max. You can change each stop in *Settings → Shortcuts*.
 - **Save button in Settings.** *Save* keeps your changes without closing the window. *Done* still saves and closes.
