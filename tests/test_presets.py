@@ -165,10 +165,31 @@ def main():
     w._set_preset_speed(4, None)
     w.preset(4)
     check("clearing it goes back to the camera's saved speed", w.cam.log[-1] == ("recall", 4, None) and "4" not in w.cfg["preset_speeds"])
+    w.canon_info = {"p.ptzspeed.min": "1", "p.ptzspeed.max": "90"}
+    w._refresh_presets()
+    check("speed slider follows the camera's range, off by default", w.pspeed.slider.maximum() == 90 and w.pspeed_saved.isChecked() and not w.pspeed.isEnabled())
+    w.pspeed_saved.toggle()  # click() ignores a disabled rail
+    w.pspeed.slider.setValue(55)
+    w.preset(7)
+    w.preset(4)
+    check("default speed applies to presets without their own", w.cam.log[-2:] == [("recall", 7, 55), ("recall", 4, 55)] and w.cfg["preset_speed_default"] == 55, w.cam.log[-2:])
+    w._set_preset_speed(4, 30)
+    w.preset(4)
+    check("a preset's own speed beats the default", w.cam.log[-1] == ("recall", 4, 30))
+    w._set_preset_speed(4, None)
+    w.pspeed_saved.toggle()  # click() ignores a disabled rail
+    check("ticking Camera's speed clears the default", w.cfg["preset_speed_default"] is None)
     w.cam = Cam()
     w._set_preset_speed(6, 50)
     w.preset(6)
     check("NDI / VISCA recall ignores Canon preset speeds", w.cam.log[-1] == ("recall", 6), w.cam.log[-1])
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+
+    w.show()
+    w.pspeed.slider.setValue(40)
+    wheel = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+    check("the wheel is eaten over a slider", w.eventFilter(w.pspeed.slider, wheel) is True and w.pspeed.slider.value() == 40)
     w.worker.stop()
     print("all passed" if ok else "SOME FAILED")
     sys.exit(0 if ok else 1)
