@@ -8,9 +8,9 @@ a preset), except while you are dragging. Changes go out as control?<key>=<value
 value per key, so dragging can't flood the camera or arrive out of order.
 """
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QSlider, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QPushButton, QSlider, QVBoxLayout, QWidget
 
-from .widgets import label
+from .widgets import label, nofocus
 
 
 def _scaled(div, unit="", sign=False):
@@ -54,6 +54,7 @@ CONTROLS = {
 AUTO = {"me.diaphragm": "me.diaphragm.mode", "me.gain": "me.gain.mode", "nd.filter": "nd.mode"}
 TYPE = {"me.shutter": "me.shutter.mode", "wb.kelvin": "wb"}
 PARTNER = {**AUTO, **TYPE}
+STEPPED = {"me.gain": 1, "wb.kelvin": 100, "ac": 1}  # sliders that get - / + buttons: key -> step in raw units (a list slider steps by one choice)
 
 
 def _text(fmt, v):
@@ -166,7 +167,7 @@ class CanonPicturePanel(QWidget):
     def _combo(self, key, choices, fmt, r, col, span):
         w = QComboBox()
         w.setFocusPolicy(Qt.NoFocus)
-        # don't size to the longest choice: the rail is a fixed 360 px, and a wider panel squeezes everything above it
+        # don't size to the longest choice: the rail is a fixed 440 px, and a wider panel squeezes everything above it
         # (the preset buttons lost their name line)
         w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         w.setMinimumContentsLength(4)
@@ -195,7 +196,23 @@ class CanonPicturePanel(QWidget):
         val = label("", "muted")
         val.setFixedWidth(58)
         val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.grid.addWidget(s, r, col, 1, 3 - col)
+        if key in STEPPED:
+            step = 1 if choices is not None else STEPPED[key]
+            box = QWidget()
+            h = QHBoxLayout(box)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(2)
+            for sign, text in ((-1, "−"), (1, "+")):
+                b = nofocus(QPushButton(text))
+                b.setFixedSize(26, 26)
+                b.setAutoRepeat(True)
+                b.clicked.connect(lambda _=False, d=sign * step: s.setValue(s.value() + d))
+                h.addWidget(b)
+                if sign < 0:
+                    h.addWidget(s, 1)
+            self.grid.addWidget(box, r, col, 1, 3 - col)
+        else:
+            self.grid.addWidget(s, r, col, 1, 3 - col)
         self.grid.addWidget(val, r, 3)
 
         def raw(i):
