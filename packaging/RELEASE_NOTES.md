@@ -1,6 +1,14 @@
-## PTZ Tracker 1.5.0
+## PTZ Tracker 1.5.1
 
 ### What's new
+- **Settings are no longer lost.** Saving the config writes to a temp file first, so a crash mid-save can't wipe your settings. An unreadable config is kept as `config.json.bad`.
+- **Canon login fixed.** The camera login is sent only when the camera asks for it. A refused login is retried at most every 10 seconds, and the status line says *needs the camera login*.
+- **Zoom and presets.** Repeated zoom commands are no longer sent every frame, and recalling a preset no longer drops the next move.
+- **Click to aim works without a stage.** It reads the camera position itself.
+- **Picture panel.** Light metering shows one row, not two.
+- **Phone remote.** Pairing uses a 6-digit PIN (old 4-digit PINs are replaced on start). The Manual panel layout no longer shifts on phones.
+
+### In 1.5.0
 - **Canon API control.** A new *Control* choice drives the CR-N300 the way Canon's Remote Camera Control Application does, over the camera's own web API. Enter the camera's web login in *Settings → Camera* if it asks for one. Existing setups keep their current control choice; NDI PTZ and VISCA still work.
 - **Speeds like Canon's app.** Pan / tilt goes in 16 steps and zoom from 1 to 100 %. **V / B** step pan/tilt down / up and **F / G** step zoom. The five speed stops are gone; 1.4 settings start at the nearest step. *Focus once*, *Go to stage shot* and *Next preset bank* no longer have a key by default (set one in *Settings → Shortcuts* if you want it).
 - **Camera presets.** The preset grid shows the names saved in the camera. Right-click a preset → *Recall speed…* to set how fast it moves there, or to store over that slot.

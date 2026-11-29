@@ -15,7 +15,8 @@ import numpy as np
 
 from ptztracker.ptz import VISCAoverIP
 from ptztracker.sources import NDIFinder, NDISource
-from ptztracker.stage import CanonPositionPoller, Homing, angle_to_pixel, pixel_to_angle
+from ptztracker.canon_http import CanonClient
+from ptztracker.stage import Homing, angle_to_pixel, pixel_to_angle
 
 IP = sys.argv[1] if len(sys.argv) > 1 else "192.168.254.122"
 NDI_NAME = "LWNRA-PTZ_CAM (Channel 1)"
@@ -97,7 +98,7 @@ def outline_check(src, cam, poller):
 
 
 def main():
-    poller = CanonPositionPoller(IP)
+    poller = CanonClient(IP)  # reads only; the session opens on the first command, and VISCA drives here
     cam = VISCAoverIP(IP)
     time.sleep(1)
     start = poller.latest()

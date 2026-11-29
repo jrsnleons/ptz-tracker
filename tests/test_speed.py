@@ -46,8 +46,7 @@ def main():
     r, out = run_ramp((0.4, 0.0), 0.3)
     check("no slow start: full speed on the first step", out[0][0] == 0.4 and r.active, out[0])
     _, down = run_ramp((0.0, 0.0), 0.3, ramp=r)
-    t_stop = next(i for i, o in enumerate(down) if o[0] == 0) / 30
-    check("ease out takes about 0.15 s", 0.1 <= t_stop <= 0.2, t_stop)
+    check("release stops on the very next step (no ease-out)", down[0] == (0.0, 0.0), down[0])
     check("ramp is idle again after stopping", not r.active)
     r = motion.Ramp()
     check("idle ramp is inactive", not r.active)
@@ -55,7 +54,7 @@ def main():
     check("ramp is active while moving", r.active)
     r, _ = run_ramp((0.4, -0.2), 0.4)
     _, flip = run_ramp((-0.4, 0.2), 0.05, ramp=r)
-    check("reversing slows through zero rather than jumping", -0.4 < flip[0][0] < 0.4)
+    check("reversing goes straight to the new direction", flip[0] == (-0.4, 0.2), flip[0])
     r.reset()
     check("reset clears the ramp", not r.active and r.cur == [0.0, 0.0])
 
@@ -131,9 +130,11 @@ def window_checks():
     w.set_speeds(step=16)
     pump(0.6)
     check("changing speed while held takes effect at once", abs(w.cam.pt[0] - 1.0) < 1e-6, w.cam.pt)
+    n = len(w.cam.calls)
     w.manual_release("k")
+    check("release sends the stop at once, nothing in between", w.cam.calls[n:] == [(0.0, 0.0)], w.cam.calls[n:])
     pump(0.4)
-    check("release eases back to a stop", w.cam.pt == (0.0, 0.0) and not w.ramp.active and not w.ramp_timer.isActive())
+    check("and the camera stays stopped", w.cam.pt == (0.0, 0.0) and not w.ramp.active and not w.ramp_timer.isActive())
     check("tracking is free again afterwards", not w.worker.manual_active)
 
     w.set_speeds(step=8)

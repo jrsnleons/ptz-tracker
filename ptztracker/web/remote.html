@@ -97,7 +97,9 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
 #storeBtn.on { background: var(--amber); border: 1px solid var(--amber); color: #2A1A00; }
 
 /* manual */
-.manual { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+.manual { display: flex; flex-direction: column; gap: 16px; }
+/* the framed panel is for tablets; on a phone the controls sit straight on the page */
+@media (min-width: 600px) { .manual { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; } }
 .pad-row { display: flex; gap: 16px; align-items: center; justify-content: center; }
 .joy { position: relative; width: min(236px, 58vw); aspect-ratio: 1; border-radius: 50%; background: var(--raised); border: 1px solid var(--line); touch-action: none; flex: none; }
 .joy::before, .joy::after { content: ""; position: absolute; background: var(--line); }
@@ -129,7 +131,6 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
   #tabs { display: grid; }
   body[data-tab="move"] .presets-box { display: none; }
   body[data-tab="presets"] .manual { display: none; }
-  .manual { background: transparent; border: 0; padding: 0; }
   .manual .head { display: none; }
   #hint { display: none; }
   .extra-row { display: flex !important; }
@@ -161,7 +162,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
     <h1>PTZ Remote</h1>
     <p>Enter the PIN shown on the PC in <b>PTZ Tracker → Settings → Remote</b>.</p>
     <label for="pin" class="label">Pairing PIN</label>
-    <input id="pin" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code" placeholder="••••">
+    <input id="pin" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="••••••">
     <div id="pairErr" role="alert"></div>
     <button id="pairBtn" type="submit">Pair this device</button>
   </form>
@@ -307,8 +308,8 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
   }
   $("pairForm").addEventListener("submit", (e) => { e.preventDefault(); pair($("pin").value); });
   $("pin").addEventListener("input", (e) => {
-    e.target.value = e.target.value.replace(/\D/g, "").slice(0, 4);
-    if (e.target.value.length === 4) pair(e.target.value);
+    e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6);
+    if (e.target.value.length === 6) pair(e.target.value);
   });
 
   // ---------------------------------------------------------------- connection
@@ -610,7 +611,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
   document.addEventListener("visibilitychange", wake);
 
   // ---------------------------------------------------------------- start
-  const m = location.hash.match(/pin=(\d{4})/);
+  const m = location.hash.match(/pin=(\d{6})/);
   if (m) {
     history.replaceState(null, "", location.pathname);
     $("pair").hidden = false;
