@@ -31,6 +31,7 @@ DEFAULT_CONFIG = {
     "zoom_scaled_speed": True,  # slow pan/tilt down when zoomed in
     "keys": {},  # action -> [keys]; missing actions use keys.DEFAULTS
     "key_layouts": {},  # name -> saved "keys" dict
+    "video_drive": True,  # drag on the video moves the camera (speed = drag length); a click off a head aims there
     "preset_names": {},  # "3": "Pulpit"; the camera's own names show when there is none
     "preset_speeds": {},  # "3": 40; recall speed in camera units (Canon API), else the camera's saved speed
     "picture": {},  # camera -> last picture values sent

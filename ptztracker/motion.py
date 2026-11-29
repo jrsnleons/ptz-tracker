@@ -4,7 +4,7 @@ import math
 PT_STEPS, DEFAULT_PT_STEP = 16, 8  # pan/tilt speed steps, as in Canon's Remote Camera Control Application
 PT_STEP1 = 0.004  # speed for step 1; the Canon API sends the camera's slowest speed for it, VISCA / NDI their floor
 DEFAULT_ZOOM_SPEED = 0.5  # 50 %
-EASE_IN, EASE_OUT = 0.25, 0.15  # seconds to reach full speed / to stop
+EASE_IN, EASE_OUT = 0.0, 0.15  # seconds to reach full speed (0: at once, no slow start) / to stop
 MIN_SPEED = 0.03  # smallest pan/tilt worth sending: below this VISCA rounds to "stop"
 MIN_ZOOM_SCALE = 0.15
 
@@ -80,9 +80,12 @@ class Ramp:
             c = self.cur[i]
             self.peak[i] = max(self.peak[i], abs(t), abs(c))
             speeding_up = abs(t) > abs(c) and (c == 0 or (t > 0) == (c > 0))
-            rate = abs(t) / EASE_IN if speeding_up else self.peak[i] / EASE_OUT  # units per second
-            d = t - c
-            c = t if abs(d) <= rate * dt else c + math.copysign(rate * dt, d)
+            if speeding_up and not EASE_IN:
+                c = t
+            else:
+                rate = abs(t) / EASE_IN if speeding_up else self.peak[i] / EASE_OUT  # units per second
+                d = t - c
+                c = t if abs(d) <= rate * dt else c + math.copysign(rate * dt, d)
             self.cur[i] = 0.0 if abs(c) < 1e-6 else c
             if self.cur[i] == 0 and t == 0:
                 self.peak[i] = 0.0

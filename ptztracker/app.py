@@ -5,6 +5,7 @@ import os
 import sys
 import threading
 import time
+import urllib.parse
 from dataclasses import asdict, fields
 
 from PySide6.QtCore import QEvent, Qt, QTimer, QUrl, Signal
@@ -36,13 +37,13 @@ from .remote_ui import RemoteControl
 from . import ptz as ptzmod
 from .detector import HeadDetector, default_model_path
 from .sources import HAVE_NDI, CVSource, NDIFinder, NDISource
-from .stage import StageBounds, StageSettings
+from .stage import StageBounds, StageSettings, pixel_to_angle
 from .tracking import TrackSettings
 from .config import load_config, save_config
 from .video_view import VideoView
 from .picture_panel import CanonPicturePanel
 from .update_ui import UpdateMixin
-from .widgets import MOD, AMBER, GREEN, INK2, INK3, KeyButton, PANEL, STYLE, TrackButton, dark_palette, dot_icon, hold_button, label, nofocus, resource_path, section, setting, slider
+from .widgets import MOD, AMBER, GREEN, INK2, KeyButton, PANEL, STYLE, TrackButton, dark_palette, dot_icon, hold_button, label, nofocus, resource_path, section, setting, slider
 from .worker import TrackerWorker
 
 
@@ -123,7 +124,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.worker.auto_pick = self.cfg["auto_pick"]
 
         self.view = VideoView(self.settings)
-        self.view.clicked.connect(self.worker.click)
+        self.view.drive = self.cfg["video_drive"]
+        self.view.clicked.connect(self._video_click)
         self.view.drag_move.connect(lambda pan, tilt: self.manual_press("mouse", pan, tilt))
         self.view.drag_end.connect(lambda: self.manual_release("mouse"))
         self.view.wheel_zoom.connect(self._wheel_zoom)
@@ -646,7 +648,11 @@ class MainWindow(UpdateMixin, QMainWindow):
         for i in range(20):
             b = nofocus(QPushButton(str(i + 1)))
             b.setObjectName("preset")
-            b.setFixedHeight(46)
+            # height is in STYLE (#preset): the setStyleSheet in _refresh_presets re-polishes the button and would reset
+            # a setFixedHeight to the general QPushButton min-height, clipping the name line.
+            # A long name must not widen the button: five wide buttons overflow the 360 px rail, which then squeezes
+            # every row and clips the name line away. Names are elided to the button's width instead.
+            b.setMinimumWidth(1)
             b.clicked.connect(lambda _=False, n=i + 1: self.preset(n))
             b.setContextMenuPolicy(Qt.CustomContextMenu)
             b.customContextMenuRequested.connect(lambda _pos, n=i + 1: self._preset_menu(n))
@@ -671,7 +677,7 @@ class MainWindow(UpdateMixin, QMainWindow):
 
     def preset_name(self, n):
         """The name you gave a preset here, else the camera's own."""
-        return self.cfg["preset_names"].get(str(n)) or self.canon_info.get(f"p.{n}.name.utf8", "")
+        return self.cfg["preset_names"].get(str(n)) or urllib.parse.unquote(self.canon_info.get(f"p.{n}.name.utf8", "")).strip()
 
     def preset_speed(self, n):
         """Recall speed for preset n (camera units), or None for the speed the camera saved with it."""
@@ -684,20 +690,15 @@ class MainWindow(UpdateMixin, QMainWindow):
         for i, b in enumerate(self.preset_btns):
             n = i + 1
             own = self.preset_name(n)
-            name = "Stage" if n == stage_n else own
-            short = name if len(name) <= 8 else name[:7] + "…"
+            name = own or ("Stage" if n == stage_n else "")  # the stage slot keeps its amber border either way
+            short = b.fontMetrics().elidedText(name, Qt.ElideRight, max(40, b.width() - 8))
             b.setText(f"{n}\n{short}" if name else str(n))
-            active = i // 10 == self.bank
-            css = []
-            if n == stage_n:
-                css.append(f"border: 1px solid {AMBER}; color: {AMBER};")
-            if not active:
-                css.append(f"background: {PANEL}; " + ("" if n == stage_n else f"color: {INK3};"))
-            b.setStyleSheet("QPushButton { %s }" % " ".join(css) if css else "")
+            # every slot is clickable; only the number keys follow the bank, so the other bank is not greyed out
+            b.setStyleSheet(f"QPushButton {{ border: 1px solid {AMBER}; color: {AMBER}; }}" if n == stage_n else "")
             sp = self.cfg["preset_speeds"].get(str(n))
-            tip = f"Preset {n}: click to recall, right-click to rename or set its speed"
+            tip = f"Preset {n}: click to recall, right-click to store over it, rename or set its speed"
             tip += "\nThis is the stage shot" if n == stage_n else ""
-            tip += f"\n{own}" if own and n != stage_n else ""
+            tip += f"\n{own}" if own else ""
             tip += f"\nRecall speed {sp}" if sp else ""
             b.setToolTip(tip)
         lo = self.bank * 10 + 1
@@ -713,6 +714,7 @@ class MainWindow(UpdateMixin, QMainWindow):
 
     def _preset_menu(self, n):
         menu = QMenu(self)
+        menu.addAction("Store the current shot here", lambda: self.preset(n, store=True))
         menu.addAction("Rename…", lambda: self._rename_preset(n))
         if str(n) in self.cfg["preset_names"]:
             menu.addAction("Clear name", lambda: self._set_preset_name(n, ""))
@@ -842,6 +844,11 @@ class MainWindow(UpdateMixin, QMainWindow):
         v.addLayout(speeds)
         self.speed_hint = label("", "hint")
         v.addWidget(self.speed_hint)
+        self.drive_check = nofocus(QCheckBox("Move the camera from the video"))
+        self.drive_check.setChecked(self.cfg["video_drive"])
+        self.drive_check.setToolTip("Drag on the video to pan and tilt (longer drag = faster). Click a spot to turn the camera there.\nOff: a click picks the head to follow.")
+        self.drive_check.toggled.connect(self.set_video_drive)
+        v.addWidget(self.drive_check)
 
         k = self.binds.short
         al = self.binds.all_text
@@ -930,6 +937,9 @@ class MainWindow(UpdateMixin, QMainWindow):
 
     def _manual_target(self):
         """Pan/tilt the held keys ask for right now: direction, speed level, diagonal and zoom scaling."""
+        if list(self.held) == ["mouse"]:  # a drag on the video alone: its length sets the speed, not the speed slider
+            x, y = self.held["mouse"]
+            return x * self._zoom_scale(), y * self._zoom_scale()
         x, y = motion.normalise(sum(p for p, _ in self.held.values()), sum(t for _, t in self.held.values()))
         speed = self.pan_speed * self._zoom_scale()
         return x * speed, y * speed
@@ -966,6 +976,24 @@ class MainWindow(UpdateMixin, QMainWindow):
             self.zoom_press(direction)
         else:
             self.zoom_release()
+
+    def _video_click(self, x, y):
+        """A click turns the camera to centre that spot (tracking stops, or it would pull the camera back). With
+        "Move the camera from the video" off, or no position / absolute moves, a click picks the head under it."""
+        d = self.view.data or {}
+        pos = d.get("pos")
+        if not self.view.drive or pos is None or "aim" not in self._caps():
+            self.worker.click(x, y)
+            return
+        h, w = d["frame"].shape[:2]
+        self.set_tracking(False)
+        self._manual_reset()
+        self.cam.aim(*pixel_to_angle(x, y, pos, w, h))
+
+    def set_video_drive(self, on):
+        self.view.drive = self.cfg["video_drive"] = bool(on)
+        self.drive_check.setChecked(bool(on))
+        self._save()
 
     def manual_press(self, key, pan, tilt):
         self.held[key] = (pan, tilt)

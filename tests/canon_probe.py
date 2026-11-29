@@ -48,6 +48,13 @@ def main():
     print("\n== every key")
     for k in sorted(info):
         print(f"  {k} = {info[k]}")
+    print("\n== preset items alone (item=p), in case the plain list leaves the names out")
+    try:
+        for k, v in sorted(parse(get(name, item="p")).items()):
+            if ".name" in k:
+                print(f"  {k} = {v}")
+    except Exception as e:
+        print(f"  failed: {e}")
     print("\n== control session")
     try:
         d = parse(get("open", **{"s.priority": 40}))

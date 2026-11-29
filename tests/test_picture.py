@@ -178,6 +178,47 @@ def main():
     sys.exit(0 if ok else 1)
 
 
+def panel_checks():
+    """Canon panel: Auto tick box + slider for gain / iris / ND, mode drop-down + slider for shutter / colour temp."""
+    from PySide6.QtWidgets import QCheckBox, QComboBox, QSlider
+
+    from ptztracker.picture_panel import CanonPicturePanel
+
+    class Api:
+        def __init__(self):
+            self.sent = []
+
+        def set(self, k, v):
+            self.sent.append((k, v))
+
+    p, api = CanonPicturePanel(), Api()
+    p.set_api(api)
+    info = {"c.1.me.gain": "auto", "c.1.me.gain.list": "auto,0,30,60",  # "auto" inside the value list
+            "c.1.me.diaphragm": "280", "c.1.me.diaphragm.min": "180", "c.1.me.diaphragm.max": "1100",
+            "c.1.me.diaphragm.mode": "manual", "c.1.me.diaphragm.mode.list": "auto,manual",  # separate mode key
+            "c.1.me.shutter.mode": "manual", "c.1.me.shutter.mode.list": "auto,manual,slow",
+            "c.1.me.shutter": "1/60", "c.1.me.shutter.list": "1/30,1/60,1/120",
+            "c.1.wb": "kelvin", "c.1.wb.list": "auto,daylight,kelvin", "c.1.wb.kelvin": "4000",
+            "c.1.wb.kelvin.min": "2000", "c.1.wb.kelvin.max": "15000"}  # fmt: skip
+    p.update_state(info)
+    boxes, combos, sliders = (p.grid_box.findChildren(t) for t in (QCheckBox, QComboBox, QSlider))
+    check("gain and iris get Auto boxes, no drop-downs for them", len(boxes) == 2, len(boxes))
+    check("shutter and colour temp keep only their mode drop-downs", sorted(c.count() for c in combos) == [3, 3], [c.count() for c in combos])
+    check("four sliders: gain, iris, shutter, colour temp", len(sliders) == 4, len(sliders))
+    gain_box = next(b for b in boxes if b.isChecked())
+    gain_slider = next(s for s in sliders if not s.isEnabled())
+    check("gain on auto: ticked, slider off", gain_box.isChecked() and gain_slider.maximum() == 2)
+    gain_box.click()
+    check("unticking Auto sends the slider's value", api.sent[-1] == ("me.gain", "0"), api.sent)
+    shutter = next(s for s in sliders if s.maximum() == 2 and s is not gain_slider)
+    check("shutter list slider starts at the camera's value", shutter.value() == 1)
+    shutter.setValue(2)
+    check("moving the shutter slider sends the choice", api.sent[-1] == ("me.shutter", "1/120"), api.sent)
+    iris_box = next(b for b in boxes if b is not gain_box)
+    iris_box.click()
+    check("ticking iris Auto sends its mode key", api.sent[-1] == ("me.diaphragm.mode", "auto"), api.sent)
+
+
 def window_checks():
     import time
 
@@ -186,6 +227,7 @@ def window_checks():
     from ptztracker import app as appmod
 
     app = QApplication.instance() or QApplication([])
+    panel_checks()
     w = appmod.MainWindow()
     check("picture tab disabled with no camera", not w.pic_rows["brightness"].isEnabled() and not w.pic_modes["exposure"]["auto"].isEnabled() and "Connect" in w.pic_note.text())
     check("contrast / saturation hidden when the camera has none", w.profile_box.isHidden())

@@ -78,7 +78,11 @@ def main():
     check("bank 2: key 0 recalls preset 20", w.cam.log[-1] == ("recall", 20))
     key(Qt.Key_Exclam, shift=True)
     check("bank 2: Shift+1 stores preset 11", w.cam.log[-1] == ("store", 11))
-    check("bank 2 slots are lit, bank 1 dimmed", "color" not in w.preset_btns[12].styleSheet() and "color" in w.preset_btns[2].styleSheet())
+    check("both banks look clickable (only the keys follow the bank)", w.preset_btns[12].styleSheet() == w.preset_btns[2].styleSheet() == "")
+    saved = w.pan_speed, w._zoom_scale
+    w.pan_speed, w._zoom_scale, w.held = 0.01, (lambda: 1.0), {"mouse": (0.25, -0.5)}
+    check("a video drag's speed is its length, not the speed slider", w._manual_target() == (0.25, -0.5), w._manual_target())
+    (w.pan_speed, w._zoom_scale), w.held = saved, {}
     key(Qt.Key_N)
     check("pressing it again goes back to bank 1", w.bank == 0 and "1–10" in w.bank_hint.text())
 

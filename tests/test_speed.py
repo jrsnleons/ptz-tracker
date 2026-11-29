@@ -43,13 +43,8 @@ def main():
     check("broken values fall back", motion.migrate_speed({"pt_step": "x", "zoom_speed": True}) == {"pt_step": 8, "zoom_speed": 0.5})
 
     # ramp
-    r, out = run_ramp((0.4, 0.0), 0.1)
-    check("ramp does not jump to full speed", 0 < out[0][0] < 0.4 and out[-1][0] < 0.4, out[-1])
-    check("ramp is monotonic going up", all(b[0] >= a[0] for a, b in zip(out, out[1:])))
     r, out = run_ramp((0.4, 0.0), 0.3)
-    check("full speed after ~0.25 s", abs(out[-1][0] - 0.4) < 1e-9 and r.active)
-    t_full = next(i for i, o in enumerate(out) if o[0] >= 0.4 - 1e-9) / 30
-    check("ease in takes about 0.25 s", 0.2 <= t_full <= 0.3, t_full)
+    check("no slow start: full speed on the first step", out[0][0] == 0.4 and r.active, out[0])
     _, down = run_ramp((0.0, 0.0), 0.3, ramp=r)
     t_stop = next(i for i, o in enumerate(down) if o[0] == 0) / 30
     check("ease out takes about 0.15 s", 0.1 <= t_stop <= 0.2, t_stop)
@@ -131,7 +126,7 @@ def window_checks():
     w.manual_press("k", 1, 0)
     first = w.cam.calls[0]
     pump(0.6)
-    check("a held key eases in to the step's speed", first[0] < s8 and abs(w.cam.pt[0] - s8) < 1e-6, (first, w.cam.pt))
+    check("a held key goes straight to the step's speed", abs(first[0] - s8) < 1e-6 and abs(w.cam.pt[0] - s8) < 1e-6, (first, w.cam.pt))
     check("tracking is held off while moving", w.worker.manual_active)
     w.set_speeds(step=16)
     pump(0.6)

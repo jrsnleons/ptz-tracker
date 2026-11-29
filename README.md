@@ -49,7 +49,8 @@ The Camera IP is used whatever the control choice: it reads the position (stage 
 
 ## Using it
 
-- **Drag on the video** to move the camera (drag toward where it should look; further = faster). **Scroll wheel** zooms. A plain click without dragging still picks a head.
+- **Drag on the video** to move the camera (drag toward where it should look; further = faster, up to the dashed ring). An arrow shows the drag. The speed comes from the drag length, not the Pan / tilt speed slider. **Scroll wheel** zooms. A click turns the camera to centre that spot (Canon API; tracking stops). *Move the camera from the video* under Manual turns dragging and click-to-aim off; then a click picks the head to follow, as before.
+- **Presets:** click any of the 20 slots; the number keys follow the bank. Right-click a slot to store the current shot over it, rename it, or set its recall speed.
 - **Click a head** in the video to follow that person, or turn on *Auto-pick* to follow the biggest head.
 - The **shaded bottom zone** (Ignore below) is for the audience. Heads in it are never picked.
 - Locks: *pan* / *tilt* / *zoom* (tilt and zoom are locked by default, like the Windows config).
@@ -83,7 +84,7 @@ The Manual panel has two sliders, as in Canon's camera app: *Pan / tilt* in 16 s
 20 slots in a 5 × 4 grid. The number keys recall 1–10; `B` switches them to 11–20 (the grid dims the other bank). `Shift` + a number stores. With the Camera IP set the grid shows the camera's own preset names; right-click a slot to give it a name here instead (saved as `"preset_names"`). Over the Canon API, right-click → *Recall speed…* sets a speed for that preset (camera units, saved as `"preset_speeds"`, and sent with it when you store); without one, the camera recalls at the speed it saved with the preset. The stage-shot preset is marked *Stage* and asks before it is overwritten.
 
 ### Picture settings
-With the Camera IP set, the **Picture** section on the main window shows the camera's own picture settings (exposure, AE level, iris, gain, shutter, ND, white balance and colour temperature, sharpness, black level, knee: whichever the camera reports), starting from its current values and following changes made elsewhere. Changes go out live; *Save camera settings* asks the camera to keep them. *Hide* folds it away. The value scales come from Canon's app and are unconfirmed on the CR-N300.
+With the Camera IP set, the **Picture** section on the main window shows the camera's own picture settings (exposure, AE level, iris, gain, shutter, ND, white balance and colour temperature, sharpness, black level, knee: whichever the camera reports), starting from its current values and following changes made elsewhere. Changes go out live. Iris, gain, ND, shutter and colour temperature are sliders; iris, gain and ND have an *Auto* tick box, and shutter and colour temperature have their mode drop-down on the same row. Preset buttons show the camera's own preset names unless you rename them here. *Hide* folds it away. The value scales come from Canon's app and are unconfirmed on the CR-N300.
 
 *Settings → Picture* is for NDI PTZ and VISCA, which can't read the picture back: exposure (auto with brightness, or manual iris / gain / shutter) and white balance (auto, indoor, outdoor, once, manual with red/blue), sent live while you drag (throttled to one update per 100 ms). *Save look…* stores a named set of values; *Reset camera to auto* returns exposure and white balance to auto. Sliders start from the last values sent (saved per camera in `"picture"`; looks in `"looks"`).
 

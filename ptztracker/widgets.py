@@ -47,7 +47,7 @@ QPushButton#primary {{ background: {INK}; color: {GROUND}; border: 0; border-rad
 QPushButton#primary:hover {{ background: #FFFFFF; }}
 QPushButton#store {{ background: transparent; border: 1px dashed #5A5D63; color: {INK2}; }}
 QPushButton#store:checked {{ background: {AMBER}; border: 1px solid {AMBER}; color: #2A1A00; font-weight: 700; }}
-QPushButton#preset {{ font-size: 14px; font-weight: 600; padding: 4px 2px; }}
+QPushButton#preset {{ font-size: 14px; font-weight: 600; padding: 4px 2px; min-height: 36px; max-height: 36px; }}
 QPushButton#seg {{ padding: 4px 0; border-radius: 6px; font-weight: 600; }}
 QPushButton#seg:checked {{ background: {INK}; color: {GROUND}; border: 0; }}
 QPushButton#keybtn {{ min-width: 84px; padding: 4px 8px; }}

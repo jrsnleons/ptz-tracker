@@ -32,8 +32,11 @@ INFO = {
 class Camera(http.server.BaseHTTPRequestHandler):
     requests = []  # (path, params)
     slow_control = 0.0
+    protocol_version = "HTTP/1.1"  # keeps connections open, as the camera does
+    ports = set()  # client ports seen: one per TCP connection
 
     def do_GET(self):
+        Camera.ports.add(self.client_address[1])
         u = urllib.parse.urlparse(self.path)
         path = u.path.split("/-wvhttp-01-/", 1)[-1]
         q = dict(urllib.parse.parse_qsl(u.query))
@@ -121,6 +124,10 @@ def main():
     Camera.requests.clear()
     cam.set("me.brightness", 4)
     check("picture write by control name", wait(lambda: sent()) and sent()[-1].get("me.brightness") == "4", sent())
+    Camera.requests.clear()
+    cam.aim(-12.345, 5.5)
+    check("aim sends absolute pan / tilt in 1/100 degree", wait(lambda: sent()) and sent()[-1].get("pan") == "-1234" and sent()[-1].get("tilt") == "550", sent())
+    check("polls and commands reuse kept-open connections", len(Camera.ports) <= 3, len(Camera.ports))
 
     Camera.requests.clear()
     cam.close()

@@ -1,5 +1,6 @@
 """VideoView: paints the video with its overlays and turns mouse input into clicks, drags, zoom and stage edits."""
 import logging
+import math
 import time
 from dataclasses import asdict
 
@@ -38,6 +39,8 @@ class VideoView(QWidget):
         self.setMouseTracking(True)
         self._press = None  # widget position of a press that may become a camera drag
         self._joy = False  # True once the press has turned into a camera drag
+        self._joy_at = None  # widget position the drag has reached (for the arrow)
+        self.drive = True  # dragging on the video moves the camera
         self._wheel_timer = QTimer(self, singleShot=True, interval=250, timeout=lambda: self.wheel_zoom.emit(0))
         self.tracking = False  # green frame round the video while tracking
         self.placeholder = ""  # text shown when there is no video
@@ -186,10 +189,33 @@ class VideoView(QWidget):
             self._press, self._joy = e.position(), False
 
     def _joystick(self, e):
-        """Drag toward where the camera should look; farther from the press point = faster."""
-        reach = max(self.width(), self.height()) * 0.2
+        """Drag toward where the camera should look; farther from the press point = faster. Squared, like the phone
+        remote's joystick, so short drags give fine control."""
+        reach = max(self.width(), self.height()) * 0.3
         d = e.position() - self._press
-        return float(np.clip(d.x() / reach, -1, 1)), float(np.clip(-d.y() / reach, -1, 1))
+        x, y = float(np.clip(d.x() / reach, -1, 1)), float(np.clip(-d.y() / reach, -1, 1))
+        return x * abs(x), y * abs(y)
+
+    def _paint_arrow(self, p, a, b):
+        """Arrow from where the drag started to where it is now; a ring at the start marks the stop point."""
+        reach = max(self.width(), self.height()) * 0.3
+        d = b - a
+        length = math.hypot(d.x(), d.y())
+        if length < 1:
+            return
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(255, 255, 255, 90), 1, Qt.DashLine))
+        p.drawEllipse(a, reach, reach)  # full speed at the dashed ring
+        p.setPen(QPen(QColor(255, 255, 255, 230), 3, Qt.SolidLine, Qt.RoundCap))
+        p.drawEllipse(a, 5, 5)
+        p.drawLine(a, b)
+        ux, uy = d.x() / length, d.y() / length
+        head = min(16.0, length)
+        left = QPointF(b.x() - head * (ux - uy * 0.5), b.y() - head * (uy + ux * 0.5))
+        right = QPointF(b.x() - head * (ux + uy * 0.5), b.y() - head * (uy - ux * 0.5))
+        p.setBrush(QColor(255, 255, 255, 230))
+        p.drawPolygon(QPolygonF([b, left, right]))
+        p.setBrush(Qt.NoBrush)
 
     def mouseMoveEvent(self, e):
         if self._drag is not None:
@@ -201,11 +227,13 @@ class VideoView(QWidget):
             self.setCursor(self._edit_cursor(self._hit(e)))
         elif self._press is not None:
             d = e.position() - self._press
-            if not self._joy and abs(d.x()) + abs(d.y()) > 8:
+            if self.drive and not self._joy and abs(d.x()) + abs(d.y()) > 8:
                 self._joy = True
                 self.setCursor(Qt.ClosedHandCursor)
             if self._joy:
+                self._joy_at = e.position()
                 self.drag_move.emit(*self._joystick(e))
+                self.update()
 
     def wheelEvent(self, e):
         step = e.angleDelta().y()
@@ -219,10 +247,11 @@ class VideoView(QWidget):
             self.bounds_edit_done.emit()
             return
         if self._press is not None:
-            joy, self._press, self._joy = self._joy, None, False
+            joy, self._press, self._joy, self._joy_at = self._joy, None, False, None
             self.setCursor(Qt.CrossCursor)
             if joy:
                 self.drag_end.emit()
+                self.update()
             else:
                 self.clicked.emit(*self._to_frame(e))
             return
@@ -365,6 +394,8 @@ class VideoView(QWidget):
             p.fillRect(box_rect((min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))), QColor(255, 200, 0, 40))
             p.drawRect(box_rect((min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))))
 
+        if self._joy and self._joy_at is not None:
+            self._paint_arrow(p, self._press, self._joy_at)
         self._paint_toast(p)
         if self.tracking:
             p.setPen(QPen(QColor(GREEN), 3))

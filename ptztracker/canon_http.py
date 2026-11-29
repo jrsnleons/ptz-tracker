@@ -11,7 +11,9 @@ One CanonClient per camera owns everything that goes over it:
 CanonAPI is the PTZBase backend on top of it. Speeds follow RCCA (see pt_wire / zoom_wire).
 Untested on the real CR-N300: the session flow, auth type and preset/picture keys come from reading RCCA 1.7.1.
 """
+import base64
 import collections
+import http.client
 import logging
 import math
 import threading
@@ -72,6 +74,10 @@ class CanonClient:
             mgr.add_password(None, f"http://{host}/", user, password)
             handlers = [urllib.request.HTTPDigestAuthHandler(mgr), urllib.request.HTTPBasicAuthHandler(mgr)]
         self._opener = urllib.request.build_opener(*handlers)
+        self._user = user
+        self._headers = {"Authorization": "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()} if user else {}
+        self._digest = False  # set when the camera asks for Digest instead of Basic
+        self._local = threading.local()  # one kept-open connection per thread (poll, writer)
         self.sid = None
         self.state = {}  # the camera's whole info list, as text
         self.history = collections.deque(maxlen=60)
@@ -89,9 +95,41 @@ class CanonClient:
         q = dict(params or {})
         if self.sid and path != "open":
             q["s"] = self.sid
-        url = f"http://{self.host}/{self.BASE}/{path}" + (f"?{urllib.parse.urlencode(q)}" if q else "")
-        with self._opener.open(url, timeout=timeout) as r:
-            return r.read().decode(errors="replace")
+        target = f"/{self.BASE}/{path}" + (f"?{urllib.parse.urlencode(q)}" if q else "")
+        if self._digest:  # urllib answers the Digest challenge, but opens a new connection every time
+            with self._opener.open(f"http://{self.host}{target}", timeout=timeout) as r:
+                return r.read().decode(errors="replace")
+        return self._keepalive(target, timeout).decode(errors="replace")
+
+    def _keepalive(self, target, timeout, retry=True):
+        """GET over this thread's own kept-open connection: no TCP handshake per command, which is most of a
+        command's delay on a LAN (RCCA keeps its connection open too)."""
+        conn = getattr(self._local, "conn", None)
+        reused = conn is not None and conn.sock is not None
+        if conn is None:
+            conn = self._local.conn = http.client.HTTPConnection(self.host, timeout=timeout)
+        if conn.sock is not None:
+            conn.sock.settimeout(timeout)
+        conn.timeout = timeout
+        try:
+            conn.request("GET", target, headers=self._headers)
+            r = conn.getresponse()
+            body = r.read()
+        except (http.client.RemoteDisconnected, http.client.BadStatusLine, ConnectionError):
+            conn.close()
+            if reused and retry:  # the camera closed an idle connection: open a new one once
+                return self._keepalive(target, timeout, retry=False)
+            raise
+        except Exception:
+            conn.close()
+            raise
+        if r.status == 401 and self._user and "digest" in r.getheader("WWW-Authenticate", "").lower():
+            self._digest = True
+            with self._opener.open(f"http://{self.host}{target}", timeout=timeout) as rr:
+                return rr.read()
+        if r.status >= 400:
+            raise urllib.error.HTTPError(f"http://{self.host}{target}", r.status, r.reason, r.headers, None)
+        return body
 
     def _open(self):
         try:
@@ -118,6 +156,13 @@ class CanonClient:
                 now = time.monotonic()
                 if now >= next_full:
                     full = self._info()
+                    if not any(k.startswith("p.") and k.endswith(".name.utf8") for k in full):
+                        # shortcut: the plain list may leave the preset names (p.N.name.utf8, as RCCA reads them) out; ask for the
+                        # preset items too. Drop once canon_probe shows the real list.
+                        try:
+                            full.update(self._info("p"))
+                        except Exception:
+                            pass
                     with self._lock:
                         self.state = full
                     next_full = now + self.FULL_EVERY
@@ -221,7 +266,7 @@ class CanonAPI(PTZBase):
     """Camera control over the Canon web API: what RCCA sends, plus preset speeds and every picture setting."""
 
     name = "Canon API"
-    caps = frozenset({"exposure", "wb", "aperture", "preset_speed", "zoom_linked"})
+    caps = frozenset({"exposure", "wb", "aperture", "preset_speed", "zoom_linked", "aim"})
 
     def __init__(self, client: CanonClient, zoom_linked=lambda: True):
         self.c = client
@@ -261,6 +306,15 @@ class CanonAPI(PTZBase):
     def one_push_af(self):
         self.c.send("focus", {"focus.action": "one_shot"})
 
+    def aim(self, pan, tilt):
+        """Absolute move: c.1.pan / c.1.tilt are 1/100 degree, the same units the position is read in."""
+        d = self.c.snapshot()
+        q = {"pan": int(round(pan * 100)), "tilt": int(round(tilt * 100))}
+        for axis in ("pan", "tilt"):  # stay inside the camera's range when it reports one
+            q[axis] = max(num(d, f"c.1.{axis}.min", q[axis]), min(num(d, f"c.1.{axis}.max", q[axis]), q[axis]))
+        self._pt = None  # the next continuous move must go out even if it equals the last one
+        self.c.send("pt", q)
+
     def home(self):
         self.recall_preset(1)  # RCCA's Home is preset 1
 
@@ -290,9 +344,6 @@ class CanonAPI(PTZBase):
     def set(self, key, value):
         """Any picture or camera setting by its control name (e.g. "me.brightness", "wb", "ac")."""
         self.c.send(f"set:{key}", {key: value})
-
-    def save_settings(self):
-        self.c.send("save", {"s.action": "save"})
 
     def close(self):
         self.stop()

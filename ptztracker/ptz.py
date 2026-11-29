@@ -68,6 +68,10 @@ class PTZBase:
     def store_preset(self, n):
         pass
 
+    def aim(self, pan, tilt):
+        """Turn to an absolute pan / tilt in degrees (only backends with the "aim" cap)."""
+        pass
+
     def stop(self):
         self.pan_tilt(0, 0)
         self.zoom(0)
