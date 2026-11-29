@@ -32,6 +32,7 @@ INFO = {
 class Camera(http.server.BaseHTTPRequestHandler):
     requests = []  # (path, params)
     slow_control = 0.0
+    fail_stops = 0
     protocol_version = "HTTP/1.1"  # keeps connections open, as the camera does
     ports = set()  # client ports seen: one per TCP connection
     auth = None  # "basic" / "digest": open and control need a login, as on the real camera (info doesn't)
@@ -57,6 +58,10 @@ class Camera(http.server.BaseHTTPRequestHandler):
         elif path == "info":
             items = q["item"].split(",") if "item" in q else INFO
             body = "".join(f"{k}:={INFO[k]}\n" for k in items if k in INFO)
+        elif path == "control" and q.get("pan") == "stop" and Camera.fail_stops > 0:
+            Camera.fail_stops -= 1  # a stop that doesn't get through
+            self.send_error(500)
+            return
         elif path in ("control", "preset/set", "close"):
             time.sleep(Camera.slow_control)
             body = "OK\n"
@@ -148,6 +153,22 @@ def main():
         time.sleep(0.03)
     time.sleep(0.2)
     check("a repeated zoom command goes out once", sum(q.get("zoom") == "stop" for q in sent()) == 1, sent())
+
+    cam.pan_tilt(0.5, 0)
+    wait(lambda: any(q.get("pan") == "right" for q in sent()))
+    Camera.requests.clear()
+    Camera.fail_stops = 1
+    cam.pan_tilt(0, 0)
+    check("a stop that fails is sent again at once", wait(lambda: len([q for q in sent() if q.get("pan") == "stop"]) == 2), sent())
+    cam.pan_tilt(0.5, 0)
+    wait(lambda: any(q.get("pan") == "right" for q in sent()))
+    Camera.requests.clear()
+    Camera.fail_stops = 2
+    cam.pan_tilt(0, 0)
+    wait(lambda: len(sent()) == 2)
+    cam.pan_tilt(0, 0)  # e.g. the next tracking frame: not skipped as a repeat, since the last stop never arrived
+    check("after a lost stop the next stop is not deduped", wait(lambda: len([q for q in sent() if q.get("pan") == "stop"]) == 3), sent())
+    Camera.fail_stops = 0
 
     Camera.requests.clear()
     cam.close()
