@@ -88,6 +88,7 @@ class CanonClient:
         self.error = None
         self._lock = threading.Lock()
         self._pending = {}  # group -> (path, params); newest wins
+        self.failed = set()  # groups whose last command did not get through
         self._wake = threading.Event()
         self._run = True
         self._threads = [threading.Thread(target=f, daemon=True) for f in (self._poll_loop, self._write_loop)]
@@ -140,6 +141,7 @@ class CanonClient:
         return body
 
     OPEN_RETRY = 10.0  # seconds before trying a refused session again
+    COMMAND_TIMEOUT = 1.0  # a move/stop later than this is useless; fail fast so a stop can be retried
 
     def _open(self):
         """Opens a control session, at most once per OPEN_RETRY after a refusal."""
@@ -205,12 +207,20 @@ class CanonClient:
             if batch and not self.sid:
                 self._open()
             for group, (path, params) in batch:
-                try:
-                    self._get(path, params)
-                except Exception as e:
-                    log.info("Canon %s %s failed: %s", path, params, e)
-                    if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403, 409, 410):
-                        self._open()
+                for attempt in (1, 2):
+                    try:
+                        self._get(path, params, timeout=self.COMMAND_TIMEOUT)
+                        self.failed.discard(group)
+                        break
+                    except Exception as e:
+                        log.info("Canon %s %s failed: %s", path, params, e)
+                        self.failed.add(group)  # CanonAPI then re-sends the next command even if it repeats this one
+                        if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403, 409, 410):
+                            self._open()
+                        with self._lock:
+                            newer = group in self._pending
+                        if newer or "stop" not in params.values():  # only a lost stop is worth a retry
+                            break
 
     def send(self, group, params, path="control"):
         """Queues a command; a newer one in the same group replaces it if it hasn't gone out yet."""
@@ -292,7 +302,7 @@ class CanonAPI(PTZBase):
                 q[axis] = "stop"
             else:
                 q.update({axis: pos if v > 0 else neg, f"{axis}.speed.dir": pt_wire(v, self._lo(axis)), f"{axis}.speed.mode.dir": mode})
-        if q != self._pt:  # held keys and tracking repeat the same command many times a second
+        if q != self._pt or "pt" in self.c.failed:  # held keys and tracking repeat the same command many times a second
             self._pt = q
             self.c.send("pt", q)
 
@@ -303,7 +313,7 @@ class CanonAPI(PTZBase):
             d = self.c.snapshot()
             w = zoom_wire(speed, num(d, "c.1.zoom.speed.max", 15), num(d, "c.1.zoom.speed.min", 0))
             q = {"zoom": "tele" if speed > 0 else "wide", "zoom.speed": w}
-        if q != self._zoom:  # tracking calls this every frame; a repeat would only delay the next pan command
+        if q != self._zoom or "zoom" in self.c.failed:  # tracking calls this every frame; a repeat would only delay the next pan command
             self._zoom = q
             self.c.send("zoom", q)
 
