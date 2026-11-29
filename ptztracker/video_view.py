@@ -237,7 +237,7 @@ class VideoView(QWidget):
 
     def wheelEvent(self, e):
         step = e.angleDelta().y()
-        if step:
+        if step and self.drive:
             self.wheel_zoom.emit(1 if step > 0 else -1)
             self._wheel_timer.start()
 

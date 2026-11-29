@@ -157,12 +157,22 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.connect_card = self._connect_card()
         vg.addWidget(self.connect_card, 0, 0, Qt.AlignCenter)
         tips = label("Click a head to follow it    Drag to move the camera    Scroll to zoom", "hint")
-        tips.setContentsMargins(16, 0, 16, 12)
+        self.drive_btn = nofocus(QPushButton())
+        self.drive_btn.setCheckable(True)
+        self.drive_btn.setChecked(self.cfg["video_drive"])
+        self.drive_btn.setText("Camera control: On" if self.cfg["video_drive"] else "Camera control: Off")
+        self.drive_btn.setToolTip("Off: a click picks the head to follow; drag and scroll on the video do nothing")
+        self.drive_btn.toggled.connect(self.set_video_drive)
+        bar = QHBoxLayout()
+        bar.setContentsMargins(16, 0, 16, 12)
+        bar.addWidget(tips)
+        bar.addStretch(1)
+        bar.addWidget(self.drive_btn)
         left = QVBoxLayout()
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(0)
         left.addWidget(video, 1)
-        left.addWidget(tips)
+        left.addLayout(bar)
 
         self.rail = self._rail()
         scroll = QScrollArea()
@@ -1031,6 +1041,8 @@ class MainWindow(UpdateMixin, QMainWindow):
     def set_video_drive(self, on):
         self.view.drive = self.cfg["video_drive"] = bool(on)
         self.drive_check.setChecked(bool(on))
+        self.drive_btn.setChecked(bool(on))
+        self.drive_btn.setText("Camera control: On" if on else "Camera control: Off")
         self._save()
 
     def manual_press(self, key, pan, tilt):

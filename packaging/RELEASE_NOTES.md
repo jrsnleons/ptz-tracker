@@ -1,6 +1,14 @@
-## PTZ Tracker 1.5.1
+## PTZ Tracker 1.5.2
 
 ### What's new
+- **Camera control button.** *Camera control: On / Off* under the main video turns off click-to-aim, drag-to-move and scroll-zoom on the video. Off: a click picks the head to follow again.
+- **Manual pan / tilt stops on release**, and a stop the camera misses is sent again. Taps no longer keep moving or overshoot.
+- **Program monitor…** (top bar) opens a second NDI source in its own window, e.g. the program feed.
+- **Presets** save the picture settings with them. Preset speed slider.
+- **Picture panel** has −/+ buttons for gain, colour temperature (100 K steps) and sharpness. The mouse wheel no longer changes values there, so the panel scrolls.
+- The side panel is wider.
+
+### In 1.5.1
 - **Settings are no longer lost.** Saving the config writes to a temp file first, so a crash mid-save can't wipe your settings. An unreadable config is kept as `config.json.bad`.
 - **Canon login fixed.** The camera login is sent only when the camera asks for it. A refused login is retried at most every 10 seconds, and the status line says *needs the camera login*.
 - **Zoom and presets.** Repeated zoom commands are no longer sent every frame, and recalling a preset no longer drops the next move.
