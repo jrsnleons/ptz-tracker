@@ -1693,11 +1693,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         uuid, name, index, prev, parts = a
         if not self.director:
             return
-        plan = director.plan_for(self.cfg["director_plans"], uuid)  # uuid here is the plan key (with arrangement)
-        flat = director.flatten(parts)
-        shot = director.cue_at(flat, plan, self.director.defaults, index, prev)
-        secs = director.move_secs(flat, plan, index, None)
-        self.director.cue(shot, time.monotonic(), secs=secs)  # even with no shot, a slide change tells the audio backup to stand back
+        # uuid here is the plan key (with arrangement)
+        shot = director.slide_cue(self.director, self.cfg["director_plans"], uuid, parts, index, prev, time.monotonic())
         if shot is not None:
             self.statusBar().showMessage(f"Director: {name}, slide {index + 1} → {director.shot_name(shot, self.preset_name)}")
 

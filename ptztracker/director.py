@@ -98,6 +98,15 @@ def move_secs(flat, plan, i, default):
             or plan.get("secs") or default)  # fmt: skip
 
 
+def slide_cue(d, plans, key, parts, index, prev, now):
+    """ProPresenter went to slide `index` (from `prev`): cue Director d per the plan. Returns the shot or None.
+    Even with no shot the cue is made, so the audio backup stands back while slides are changing."""
+    plan, flat = plan_for(plans, key), flatten(parts)
+    shot = cue_at(flat, plan, d.defaults, index, prev)
+    d.cue(shot, now, secs=move_secs(flat, plan, index, None))
+    return shot
+
+
 def plan_sequence(parts, plan, defaults, preset_name=lambda n: ""):
     """Walk the song slide by slide: ([(slide index, group name, shot)], [warning]) as the director will play it."""
     flat = flatten(parts)
