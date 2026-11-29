@@ -193,6 +193,7 @@ def main():
         if kind == "digest":
             check("digest login: the password is never sent in clear", clear not in Camera.auth_seen, Camera.auth_seen)
         c2.close()
+        time.sleep(0.4)  # its closing stop / close must land before the next case resets the counters
 
     Camera.auth, Camera.auth_seen = "basic", []
     Camera.requests.clear()
