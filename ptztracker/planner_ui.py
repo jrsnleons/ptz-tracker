@@ -1,0 +1,366 @@
+"""Director planner: a window to plan the camera shots for each song before the service.
+
+Songs and their parts come from ProPresenter. Each part (and, if you want, each lyric slide) gets a shot; parts you
+don't set use the suggested shot for their type. "Check plan" shows what the director will put on program.
+Everything here is saved to the config straight away.
+"""
+import copy
+import threading
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QColor
+from PySide6.QtMultimedia import QMediaDevices
+from PySide6.QtWidgets import (
+    QComboBox,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QSpinBox,
+    QSplitter,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import director
+from .config import save_config
+from .widgets import AMBER, label, section
+
+PRESETS = range(1, 21)
+
+
+class PlannerWindow(QWidget):
+    fetched = Signal(object)  # (kind, result) from a background fetch
+
+    def __init__(self, cfg, preset_name, on_change):
+        super().__init__(None, Qt.Window)
+        self.setWindowTitle("Director planner")
+        self.resize(1100, 760)
+        self.cfg, self.preset_name, self.on_change = cfg, preset_name, on_change
+        self.dcfg = cfg["director"]
+        self.song = None  # (uuid, name, parts)
+        self.part_combos = {}  # group name -> [combo], so repeated choruses stay in step
+        self.part_spins = {}  # group name -> [move time spin], likewise
+        self.save_timer = QTimer(self, singleShot=True, interval=800, timeout=lambda: save_config(self.cfg))
+        self.fetched.connect(self._fetched)
+
+        v = QVBoxLayout(self)
+        v.setContentsMargins(16, 12, 16, 12)
+        top = QHBoxLayout()
+        self.addr = QLineEdit(self.dcfg["propresenter"])
+        self.addr.setPlaceholderText("ProPresenter address, e.g. 192.168.254.50:50001")
+        self.addr.editingFinished.connect(self._addr_changed)
+        load = QPushButton("Load songs")
+        load.clicked.connect(self.load_songs)
+        active = QPushButton("Open live song")
+        active.setToolTip("The song ProPresenter is showing now")
+        active.clicked.connect(self.load_active)
+        self.status = label("", "muted")
+        top.addWidget(label("ProPresenter"))
+        top.addWidget(self.addr, 1)
+        top.addWidget(load)
+        top.addWidget(active)
+        v.addLayout(top)
+        v.addWidget(self.status)
+
+        split = QSplitter(Qt.Horizontal)
+        self.songs = QListWidget()
+        self.songs.currentItemChanged.connect(lambda it, _old: it and self.open_song(it.data(Qt.UserRole)))
+        split.addWidget(self.songs)
+        right = QWidget()
+        rv = QVBoxLayout(right)
+        rv.setContentsMargins(0, 0, 0, 0)
+        song_row = QHBoxLayout()
+        self.song_secs = self._secs_spin(None, "Setup's time", lambda v: self._secs_changed("secs", None, v))
+        self.song_secs.setEnabled(False)
+        song_row.addWidget(label("This song's PTZ → PTZ move"))
+        song_row.addWidget(self.song_secs)
+        song_row.addWidget(label("Parts and lyric lines can set their own (fast songs: short, slow songs: long).", "hint"), 1)
+        rv.addLayout(song_row)
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["Part / lyric", "Camera shot", "PTZ → PTZ move"])
+        self.tree.header().setStretchLastSection(False)
+        self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)  # lyrics get the room, not the time box
+        self.tree.setColumnWidth(1, 220)
+        self.tree.setColumnWidth(2, 150)
+        rv.addWidget(self.tree, 3)
+        rv.addLayout(section("Check plan"))
+        self.check = QListWidget()
+        self.check.setWordWrap(True)
+        rv.addWidget(self.check, 2)
+        split.addWidget(right)
+        split.setSizes([280, 800])
+        v.addWidget(split, 1)
+
+        v.addLayout(section("Suggested shot per part type (used where a song has no plan)"))
+        grid = QGridLayout()
+        self.default_combos = {}
+        shots = self.defaults()
+        for i, pt in enumerate(director.PART_TYPES):
+            c = self._shot_combo(None, shots[pt])
+            c.currentIndexChanged.connect(lambda _i, pt=pt, c=c: self._default_changed(pt, c.currentData()))
+            self.default_combos[pt] = c
+            grid.addWidget(label(director.PART_LABELS[pt]), i // 4 * 2, i % 4)
+            grid.addWidget(c, i // 4 * 2 + 1, i % 4)
+        v.addLayout(grid)
+
+        v.addLayout(section("Setup"))
+        row = QHBoxLayout()
+        self.wide_spin = self._input_spin("wide_input")
+        self.ptz_spin = self._input_spin("ptz_input")
+        self.audio = QComboBox()
+        self.audio.addItem("System default", "")
+        for dev in QMediaDevices.audioInputs():
+            self.audio.addItem(dev.description(), dev.description())
+        i = self.audio.findData(self.dcfg["audio_device"])
+        self.audio.setCurrentIndex(max(0, i))
+        self.audio.currentIndexChanged.connect(lambda _i: self._set("audio_device", self.audio.currentData()))
+        row.addWidget(label("Wide cam input"))
+        row.addWidget(self.wide_spin)
+        row.addSpacing(16)
+        row.addWidget(label("PTZ input"))
+        row.addWidget(self.ptz_spin)
+        row.addSpacing(16)
+        glide = QSpinBox()
+        glide.setRange(2, 99)  # the camera's p.ptztime range
+        glide.setSuffix(" s")
+        glide.setValue(self.dcfg["glide_secs"])
+        glide.setToolTip("PTZ shot to PTZ shot: the camera stays on air and takes this long to reach the next preset")
+        glide.valueChanged.connect(lambda n: self._set("glide_secs", n))
+        row.addWidget(label("PTZ → PTZ move"))
+        row.addWidget(glide)
+        row.addSpacing(16)
+        row.addWidget(label("Worship audio in"))
+        row.addWidget(self.audio, 1)
+        v.addLayout(row)
+        v.addWidget(label("Audio is the backup cue when ProPresenter is not set or not answering. F2 turns the director on and off.", "hint", wrap=True))
+
+    # ---------------- setup
+    def defaults(self):
+        return dict(director.DEFAULT_SHOTS, **self.dcfg["shots"])
+
+    def _input_spin(self, key):
+        s = QSpinBox()
+        s.setRange(1, 8)
+        s.setValue(self.dcfg[key])
+        s.valueChanged.connect(lambda n: self._set(key, n))
+        return s
+
+    def _set(self, key, value):
+        self.dcfg[key] = value
+        self._changed()
+
+    def _changed(self):
+        self.save_timer.start()
+        self.on_change()
+
+    def _addr_changed(self):
+        if self.addr.text().strip() != self.dcfg["propresenter"]:
+            self._set("propresenter", self.addr.text().strip())
+
+    def _default_changed(self, pt, shot):
+        self.dcfg["shots"][pt] = shot
+        self._changed()
+        if self.song:
+            self.show_song(*self.song)
+
+    def _shot_combo(self, first, current):
+        c = QComboBox()
+        if first:
+            c.addItem(first, None)
+        c.addItem("Wide", "wide")
+        for n in PRESETS:
+            c.addItem(director.shot_name(n, self.preset_name), n)
+        c.addItem("Hold (no switch)", "hold")
+        i = c.findData(current) if current is not None else 0
+        c.setCurrentIndex(max(0, i))
+        c.setFocusPolicy(Qt.StrongFocus)
+        c.wheelEvent = lambda e: e.ignore()  # scrolling the list must not change shots
+        return c
+
+    def _secs_spin(self, current, blank, on_change):
+        """Move time in seconds; the lowest value (1) means "not set here" and shows `blank`."""
+        s = QSpinBox()
+        s.setRange(1, 99)  # the camera's timed move is 2-99 s
+        s.setSuffix(" s")
+        s.setSpecialValueText(blank)
+        s.setValue(current or 1)
+        s.setFocusPolicy(Qt.StrongFocus)
+        s.wheelEvent = lambda e: e.ignore()
+        s.valueChanged.connect(lambda v: on_change(None if v == 1 else v))
+        return s
+
+    def _secs_changed(self, key, sub, v):
+        """key "secs" (whole song), "part_secs" or "slide_secs" (sub = group name / slide index)."""
+        plan = self.plan(name=self.song[1])
+        d = plan if sub is None else plan.setdefault(key, {})
+        k = key if sub is None else sub
+        if v is None:
+            d.pop(k, None)
+        else:
+            d[k] = v
+        if key == "part_secs":
+            for other in self.part_spins.get(sub, []):
+                other.blockSignals(True)
+                other.setValue(v or 1)
+                other.blockSignals(False)
+        self._plan_edited()
+
+    # ---------------- ProPresenter (fetched off the UI thread)
+    def _pp(self):
+        self._addr_changed()
+        if not self.dcfg["propresenter"]:
+            self.status.setText("Type ProPresenter's address first (ProPresenter > Settings > Network).")
+            return None
+        if ":" not in self.dcfg["propresenter"].split("//")[-1]:
+            self.status.setText("Add ProPresenter's port, e.g. 192.168.254.120:49163 (ProPresenter > Settings > Network).")
+            return None
+        return director.ProPresenter(self.dcfg["propresenter"])
+
+    def _bg(self, kind, fn):
+        self.status.setText("Asking ProPresenter…")
+        threading.Thread(target=lambda: self.fetched.emit((kind, fn())), daemon=True).start()
+
+    def load_songs(self):
+        if pp := self._pp():
+            # the active playlist (today's service); whole library only if none is active
+            self._bg("songs", lambda: pp.playlist() or ("library", pp.library()))
+
+    def load_active(self):
+        if pp := self._pp():
+            def live():
+                cur = pp.slide_index()
+                arr = cur and pp.live_arrangement(cur[0])
+                return cur and (director.plan_key(cur[0], arr), pp.presentation(cur[0], arr))
+            self._bg("song", live)
+
+    def open_song(self, uuid_arr):
+        uuid, arr = uuid_arr
+        if pp := self._pp():
+            self._bg("song", lambda: (director.plan_key(uuid, arr), pp.presentation(uuid, arr)))
+
+    def _fetched(self, got):
+        kind, result = got
+        if kind == "songs":
+            source, result = result
+            if not result:
+                self.status.setText("ProPresenter did not answer, or its library is empty. Check the address and that Network is on.")
+                return
+            self.songs.blockSignals(True)
+            self.songs.clear()
+            for uuid, name, arr in result:
+                it = QListWidgetItem(("● " if director.plan_for(self.cfg["director_plans"], director.plan_key(uuid, arr)) else "") + name)
+                it.setData(Qt.UserRole, (uuid, arr))
+                self.songs.addItem(it)
+            self.songs.blockSignals(False)
+            self.status.setText(f"{source}: {len(result)} items. ● = has a plan.")
+        elif not result or not result[1]:
+            self.status.setText("Could not read that song from ProPresenter.")
+        else:
+            uuid, (name, parts) = result
+            self.show_song(uuid, name, parts)
+
+    # ---------------- the plan
+    def plan(self, uuid=None, name=""):
+        uuid = uuid or self.song[0]
+        plans = self.cfg["director_plans"]
+        if uuid not in plans:  # first edit for this arrangement: start from the song's older plan, if any
+            plans[uuid] = {"name": name, "parts": {}, "slides": {}, **copy.deepcopy(director.plan_for(plans, uuid))}
+        return plans[uuid]
+
+    def show_song(self, uuid, name, parts):
+        self.song = (uuid, name, parts)
+        self.status.setText(f"{name}: set a shot per part; open a part to change the shot at a lyric line.")
+        plan = {"parts": {}, "slides": {}, **director.plan_for(self.cfg["director_plans"], uuid)}
+        defaults = self.defaults()
+        self.tree.clear()
+        self.part_combos, self.part_spins = {}, {}
+        self.song_secs.blockSignals(True)
+        self.song_secs.setValue(plan.get("secs") or 1)
+        self.song_secs.blockSignals(False)
+        self.song_secs.setEnabled(True)
+        i = 0
+        for g in parts:
+            pt = director.part_type(g["name"])
+            top = QTreeWidgetItem([f"{g['name'] or '(no group)'}   ·  {director.PART_LABELS[pt]}"])
+            self.tree.addTopLevelItem(top)
+            c = self._shot_combo(f"Suggested: {director.shot_name(defaults[pt], self.preset_name)}", plan["parts"].get(g["name"]))
+            c.currentIndexChanged.connect(lambda _i, gname=g["name"], c=c: self._part_changed(gname, c))
+            self.part_combos.setdefault(g["name"], []).append(c)
+            self.tree.setItemWidget(top, 1, c)
+            ps = self._secs_spin(plan.get("part_secs", {}).get(g["name"]), "Song's time",
+                                 lambda v, gname=g["name"]: self._secs_changed("part_secs", gname, v))  # fmt: skip
+            self.part_spins.setdefault(g["name"], []).append(ps)
+            self.tree.setItemWidget(top, 2, ps)
+            for text in g["slides"]:
+                line = text.strip().splitlines()[0] if text.strip() else "(blank: music only)"
+                child = QTreeWidgetItem([f"{i + 1}.  {line}"])
+                child.setToolTip(0, text)
+                top.addChild(child)
+                sc = self._shot_combo("Same as part", plan["slides"].get(str(i)))
+                sc.currentIndexChanged.connect(lambda _i, idx=i, sc=sc: self._slide_changed(idx, sc))
+                self.tree.setItemWidget(child, 1, sc)
+                ss = self._secs_spin(plan.get("slide_secs", {}).get(str(i)), "Part's time",
+                                     lambda v, idx=str(i): self._secs_changed("slide_secs", idx, v))  # fmt: skip
+                self.tree.setItemWidget(child, 2, ss)
+                i += 1
+        self.refresh_check()
+
+    def _part_changed(self, gname, combo):
+        plan = self.plan(name=self.song[1])
+        shot = combo.currentData()
+        if shot is None:
+            plan["parts"].pop(gname, None)
+        else:
+            plan["parts"][gname] = shot
+        for other in self.part_combos.get(gname, []):
+            if other is not combo:
+                other.blockSignals(True)
+                other.setCurrentIndex(combo.currentIndex())
+                other.blockSignals(False)
+        self._plan_edited()
+
+    def _slide_changed(self, idx, combo):
+        plan = self.plan(name=self.song[1])
+        shot = combo.currentData()
+        if shot is None:
+            plan["slides"].pop(str(idx), None)
+        else:
+            plan["slides"][str(idx)] = shot
+        self._plan_edited()
+
+    def _plan_edited(self):
+        uuid = self.song[0]
+        p = self.cfg["director_plans"][uuid]
+        if not any(p.get(k) for k in ("parts", "slides", "secs", "part_secs", "slide_secs")):
+            del self.cfg["director_plans"][uuid]
+        self.save_timer.start()
+        self.refresh_check()
+
+    def refresh_check(self):
+        self.check.clear()
+        if not self.song:
+            return
+        uuid, _name, parts = self.song
+        plan = director.plan_for(self.cfg["director_plans"], uuid)
+        seq, warnings = director.plan_sequence(parts, plan, self.defaults(), self.preset_name)
+        for w in warnings:
+            it = QListWidgetItem("⚠  " + w)
+            it.setForeground(QColor(AMBER))
+            self.check.addItem(it)
+        flat, prev = director.flatten(parts), None
+        for n, (i, gname, shot) in enumerate(seq, 1):
+            line = f"{n}.  slide {i + 1}  {gname}  →  {director.shot_name(shot, self.preset_name)}"
+            if isinstance(shot, int) and isinstance(prev, int):
+                line += f"   (pans on air, {director.move_secs(flat, plan, i, self.dcfg['glide_secs'])} s)"
+            elif isinstance(shot, int):
+                line += "   (camera moves on wide, then cuts)"
+            self.check.addItem(line)
+            prev = shot
+        if not seq:
+            self.check.addItem("No switches in this song.")

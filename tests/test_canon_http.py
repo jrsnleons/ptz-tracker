@@ -129,6 +129,9 @@ def main():
     cam.recall_preset(2)
     check("recall at the preset's saved speed", wait(lambda: sent()) and sent()[-1].get("p.ptzspeed.saved") == "on", sent())
     Camera.requests.clear()
+    cam.recall_preset(4, secs=1)
+    check("timed recall, clamped to the 2 s minimum", wait(lambda: sent()) and sent()[-1].get("p.ptztime") == "2000", sent())
+    Camera.requests.clear()
     cam.store_preset(2, speed=25)
     q = wait(lambda: sent("preset/set")) and sent("preset/set")[-1]
     check("store keeps the camera's name and sends the speed", q and q["name"] == "Choir" and q["ptz.speed"] == "25", q)

@@ -71,6 +71,7 @@ Every key can be changed in *Settings → Shortcuts* (click a key, press the new
 | Focus near `[` · far `]` | Pan/tilt speed slower `V` · faster `B` |
 | | Zoom speed slower `F` · faster `G` |
 | | Recall preset `1`–`9`, `0` · store with `Shift` + the key |
+| | GoStream AUTO `F1` · Auto director on/off `F2` |
 
 `⌘,` / `Ctrl+,` opens Settings and isn't rebindable. Keys are saved as `"keys"` in the config; missing entries fall back to the defaults, so old configs keep working. Go to stage shot, Focus once and Next preset bank have no key by default (set one in Settings → Shortcuts). Binds from 1.4 lose their old F / G / B / Z / C defaults so the new speed keys can have them; keys you chose yourself are kept.
 
@@ -87,6 +88,16 @@ The Manual panel has two sliders, as in Canon's camera app: *Pan / tilt* in 16 s
 With the Camera IP set, the **Picture** section on the main window shows the camera's own picture settings (exposure, AE level, iris, gain, shutter, ND, white balance and colour temperature, sharpness, black level, knee: whichever the camera reports), starting from its current values and following changes made elsewhere. Changes go out live. Iris, gain, ND, shutter and colour temperature are sliders; iris, gain and ND have an *Auto* tick box, and shutter and colour temperature have their mode drop-down on the same row. Preset buttons show the camera's own preset names unless you rename them here. *Hide* folds it away. The value scales come from Canon's app and are unconfirmed on the CR-N300.
 
 *Settings → Picture* is for NDI PTZ and VISCA, which can't read the picture back: exposure (auto with brightness, or manual iris / gain / shutter) and white balance (auto, indoor, outdoor, once, manual with red/blue), sent live while you drag (throttled to one update per 100 ms). *Save look…* stores a named set of values; *Reset camera to auto* returns exposure and white balance to auto. Sliders start from the last values sent (saved per camera in `"picture"`; looks in `"looks"`).
+
+### Auto director (GoStream switching for worship)
+**Auto director** in the top bar (or `F2`) switches the GoStream on its own between the fixed wide camera and this PTZ. It only switches at musical moments: a new song part (verse → chorus → bridge…), a slow or instrumental part, or a solo. Press `F2` again and it stops at once; it sends nothing more and the switcher is yours. It does not see what you do on the GoStream panel, so turn it off before switching by hand.
+
+- **Cues.** ProPresenter is the main cue: each slide's *group* name (Verse 1, Pre-Chorus, Chorus, Bridge, Tag, Instrumental / Interlude / Intro / Outro, Solo) is the song part, and a change of group is a part change. A blank slide inside a part counts as instrumental. When ProPresenter is not set or has not changed slide for 30 s, the worship audio is the backup: a big change in the sound is a new part, a drop in loudness is an instrumental. Silence (between songs) gives no cues. Switches are at least 4 s apart.
+- **Wide → PTZ: the PTZ moves off program.** The director cuts to wide, waits for the dissolve to finish, recalls the preset, and cuts to the PTZ once the position readout says it has stopped (or after 3 s without a Camera IP).
+- **PTZ → PTZ: a slow pan on air.** When the PTZ is on program and the next part is another PTZ shot, the director stays on the PTZ and moves to the new preset on air, taking the **PTZ → PTZ move** time. Set it per lyric slide, per part, per song (the box above the song), or for everything in Setup (2–99 s, default 5); the most specific one wins. "Check plan" shows the time each pan will take. Over NDI/VISCA there is no timed move, so it uses a slow speed instead.
+- **Director planner** (top bar) is where you prepare the service. Type ProPresenter's address (*ProPresenter → Settings → Network → Enable network*, e.g. `192.168.254.50:50001`), press *Load songs*, and pick a song. Each part gets a *Camera shot* (Wide, a PTZ preset, or Hold = no switch); open a part to change the shot at a given lyric line (e.g. the guitarist's preset where the solo starts). *Check plan* lists what will go on program and warns about PTZ → PTZ moves and presets with no name. Parts you leave alone use the *Suggested shot per part type* table at the bottom. *Open live song* jumps to whatever ProPresenter shows now. Plans save straight away (`"director_plans"`, by ProPresenter song id).
+- **Setup** (bottom of the planner): GoStream input of the wide cam (default 2) and of the PTZ (default 3), and the sound input that carries the worship mix. The switcher's address is `"gostream_ip"` in the config.
+- Unconfirmed on the real gear: GoStream input numbering (input 3 is sent as index 2), ProPresenter's API on the church version (7.9+ needed), and the audio thresholds. Try it at a rehearsal first.
 
 ### Stage boundary (return to the stage shot)
 1. Connect with **Camera IP** filled in. The app reads the camera's pan/tilt/zoom from the CR-N300's web API.
@@ -105,6 +116,7 @@ Run from the repo root (use the venv's Python; add `QT_QPA_PLATFORM=offscreen` o
 - `python -m tests.test_picture` VISCA picture bytes through a fake socket, NDI calls on a fake receiver, throttling, looks.
 - `python -m tests.test_updater` version compare, `latest.json`, asset pick, SHA-256 (no network).
 - `python -m tests.test_homing` runs a simulated camera, no hardware needed.
+- `python -m tests.test_director` the auto director with fakes: part names, plans and *Check plan*, the switching state machine (PTZ never moves on program), audio cues on synthetic sound, ProPresenter parsing against a fake server, the GoStream cut bytes.
 - `python -m tests.test_worker` checks the worker with fake video: stall stop, homing without video, GUI frame dropping.
 - Every second the app writes fps and timings to `~/Library/Logs/PTZ Tracker/perf.log` (also shown in the video HUD).
 - `python -m tests.canon_probe <camera IP> [user password]` reads the real camera's web API (info list, session open/close) and moves nothing.

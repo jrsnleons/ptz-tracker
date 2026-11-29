@@ -8,8 +8,11 @@ import time
 import urllib.parse
 from dataclasses import asdict, fields
 
+import numpy as np
+
 from PySide6.QtCore import QEvent, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QIcon
+from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -32,7 +35,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import canon_http, gostream, keys, motion, picture, platform_paths
+from . import canon_http, director, gostream, keys, motion, picture, platform_paths
+from .planner_ui import PlannerWindow
 from .remote_ui import RemoteControl
 from . import ptz as ptzmod
 from .detector import HeadDetector, default_model_path
@@ -76,6 +80,7 @@ class MainWindow(UpdateMixin, QMainWindow):
     update_checked = Signal(object, str, bool)  # release or None, error, was it a manual check
     update_progress = Signal(int)
     update_ready = Signal(str, str)  # downloaded file, error
+    pp_slide = Signal(tuple)  # ProPresenter slide change, from the auto director's watch thread
 
     def __init__(self):
         super().__init__()
@@ -118,6 +123,13 @@ class MainWindow(UpdateMixin, QMainWindow):
         self._updating = False
         self._perf_at = 0.0
         self._connected_at = 0.0
+        self.director = None  # director.Director while the auto director is on
+        self.dir_watch = None
+        self.dir_sources = None  # (ProPresenter address, audio device) the running watch/audio use
+        self.audio_src = self.audio_io = self.audio_cues = None
+        self.planner = None
+        self.dir_timer = QTimer(self, interval=100, timeout=self._director_tick)
+        self.pp_slide.connect(self._pp_slide)
 
         self.detector = HeadDetector(default_model_path())
         self.worker = TrackerWorker(self.detector, self.settings, self.stage)
@@ -240,6 +252,16 @@ class MainWindow(UpdateMixin, QMainWindow):
         h.addStretch(1)
         self.perf = label("", "perf")
         h.addWidget(self.perf)
+        h.addSpacing(12)
+        plan = nofocus(QPushButton("Director planner"))
+        plan.setToolTip("Plan the camera shots for each song before the service")
+        plan.clicked.connect(self.open_planner)
+        h.addWidget(plan)
+        self.director_btn = nofocus(QPushButton("Auto director"))
+        self.director_btn.setCheckable(True)
+        self.director_btn.setStyleSheet(f"QPushButton:checked {{ background: {GREEN}; color: #0B2717; }}")
+        self.director_btn.toggled.connect(self.set_director)
+        h.addWidget(self.director_btn)
         h.addSpacing(12)
         gear = nofocus(QPushButton("Settings"))
         gear.setToolTip(f"Settings ({MOD}+,)" if MOD == "Ctrl" else "Settings (⌘,)")
@@ -759,7 +781,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         if on:
             self.statusBar().showMessage("Store mode: press a preset to save the current shot")
 
-    def preset(self, n, store=None):
+    def preset(self, n, store=None, slow=False):
         store = self.store_mode if store is None else store
         if store:
             if n == self.stage.home_preset and QMessageBox.question(
@@ -775,7 +797,12 @@ class MainWindow(UpdateMixin, QMainWindow):
             self.set_tracking(False)
             self._manual_reset()
             sp = self.preset_speed(n)
-            self.cam.recall_preset(n, speed=sp) if sp else self.cam.recall_preset(n)
+            if slow and "preset_speed" in self._caps():  # director move on air: Canon arrives in the set time
+                self.cam.recall_preset(n, secs=(self.director and self.director.glide_secs) or self.cfg["director"]["glide_secs"])
+            elif slow:  # shortcut: other backends have no timed move, so just a slow speed
+                self.cam.recall_preset(n, speed=0.1)
+            else:
+                self.cam.recall_preset(n, speed=sp) if sp else self.cam.recall_preset(n)
             name = self.preset_name(n)
             self.statusBar().showMessage(f"Recalled preset {n}" + (f" ({name})" if name else ""))
 
@@ -1568,6 +1595,7 @@ class MainWindow(UpdateMixin, QMainWindow):
             "zoom_slower": lambda: self.step_zoom_speed(-1),
             "zoom_faster": lambda: self.step_zoom_speed(1),
             "bank": self.toggle_bank,
+            "director_toggle": self.director_btn.toggle,
         }
 
     def eventFilter(self, obj, e):
@@ -1604,6 +1632,126 @@ class MainWindow(UpdateMixin, QMainWindow):
             self._press_actions()[action]()
         return True
 
+    # ---------------- auto director
+    def open_planner(self):
+        if self.planner is None:
+            self.planner = PlannerWindow(self.cfg, self.preset_name, self._director_settings_changed)
+        self.planner.show()
+        self.planner.raise_()
+        self.planner.activateWindow()
+
+    def set_director(self, on):
+        self._director_stop()
+        key = self.binds.short("director_toggle")
+        if on:
+            d = self.cfg["director"]
+            self.director = director.Director(d["wide_input"], d["ptz_input"], d["shots"])
+            self._director_sources()
+            self.dir_timer.start()
+            how = "ProPresenter + audio" if d["propresenter"] else "audio only: no ProPresenter address in the planner"
+            self.statusBar().showMessage(f"Auto director ON ({how})" + (f". {key} turns it off" if key else ""))
+        else:
+            self.statusBar().showMessage("Auto director off: the switcher is yours")
+        if self.director_btn.isChecked() != on:
+            self.director_btn.blockSignals(True)
+            self.director_btn.setChecked(on)
+            self.director_btn.blockSignals(False)
+
+    def _director_sources(self):
+        d = self.cfg["director"]
+        self.dir_sources = (d["propresenter"], d["audio_device"])
+        if d["propresenter"]:
+            self.dir_watch = director.ProPresenterWatch(d["propresenter"], lambda *a: self.pp_slide.emit(a))
+            self.dir_watch.start()
+        self._audio_start(d["audio_device"])
+
+    def _director_stop(self):
+        self.dir_timer.stop()
+        self.director = None
+        if self.dir_watch:
+            self.dir_watch.stop()
+            self.dir_watch = None
+        if self.audio_src:
+            self.audio_src.stop()
+            self.audio_src = self.audio_io = self.audio_cues = None
+
+    def _director_settings_changed(self):
+        """The planner changed inputs, suggested shots or sources: apply them without losing what is on air."""
+        if not self.director:
+            return
+        d = self.cfg["director"]
+        self.director.wide_input, self.director.ptz_input = d["wide_input"], d["ptz_input"]
+        self.director.defaults = dict(director.DEFAULT_SHOTS, **d["shots"])
+        if self.dir_sources != (d["propresenter"], d["audio_device"]):
+            keep = self.director
+            self._director_stop()
+            self.director = keep
+            self._director_sources()
+            self.dir_timer.start()
+
+    def _pp_slide(self, a):
+        uuid, name, index, prev, parts = a
+        if not self.director:
+            return
+        plan = director.plan_for(self.cfg["director_plans"], uuid)  # uuid here is the plan key (with arrangement)
+        flat = director.flatten(parts)
+        shot = director.cue_at(flat, plan, self.director.defaults, index, prev)
+        secs = director.move_secs(flat, plan, index, None)
+        self.director.cue(shot, time.monotonic(), secs=secs)  # even with no shot, a slide change tells the audio backup to stand back
+        if shot is not None:
+            self.statusBar().showMessage(f"Director: {name}, slide {index + 1} → {director.shot_name(shot, self.preset_name)}")
+
+    def _audio_start(self, name):
+        dev = next((x for x in QMediaDevices.audioInputs() if x.description() == name), QMediaDevices.defaultAudioInput())
+        if dev.isNull():
+            log.warning("auto director: no audio input")
+            return
+        fmt = QAudioFormat()
+        fmt.setSampleRate(16000)
+        fmt.setChannelCount(1)
+        fmt.setSampleFormat(QAudioFormat.Int16)
+        if not dev.isFormatSupported(fmt):
+            fmt = dev.preferredFormat()
+        self.audio_src = QAudioSource(dev, fmt, self)
+        self.audio_io = self.audio_src.start()
+        if self.audio_io is None:
+            log.warning("auto director: could not open audio input %s", dev.description())
+            self.audio_src = None
+            return
+        self.audio_cues = director.AudioCues(fmt.sampleRate())
+        self.audio_io.readyRead.connect(self._audio_read)
+
+    def _audio_read(self):
+        if not self.audio_io:
+            return
+        fmt = self.audio_src.format()
+        raw = bytes(self.audio_io.readAll())
+        kind = fmt.sampleFormat()
+        if kind == QAudioFormat.Int16:
+            x = np.frombuffer(raw, np.int16).astype(np.float32) / 32768
+        elif kind == QAudioFormat.Int32:
+            x = np.frombuffer(raw, np.int32).astype(np.float32) / 2**31
+        elif kind == QAudioFormat.Float:
+            x = np.frombuffer(raw, np.float32)
+        else:  # UInt8
+            x = (np.frombuffer(raw, np.uint8).astype(np.float32) - 128) / 128
+        ch = max(1, fmt.channelCount())
+        self.audio_cues.feed(x[: len(x) // ch * ch].reshape(-1, ch)[:, 0])
+
+    def _director_tick(self):
+        d = self.director
+        if not d:
+            return
+        now = time.monotonic()
+        if self.audio_cues and (kind := self.audio_cues.poll()):
+            d.audio_cue(kind, now)
+        settled = self.poller.settled(0.6) if self.poller else None
+        for act, n in d.tick(now, settled):
+            if act == "cut":
+                gostream.cut_to(self.cfg["gostream_ip"], n)
+            else:
+                self.preset(n, store=False, slow=act == "glide")
+
     # ---------------- lifecycle
     def _save(self):
         self.cfg.update(
@@ -1626,6 +1774,9 @@ class MainWindow(UpdateMixin, QMainWindow):
         save_config(self.cfg)
 
     def closeEvent(self, e):
+        self._director_stop()
+        if self.planner:
+            self.planner.close()
         self.remote.shutdown()
         self._save()
         self.disconnect_camera()
