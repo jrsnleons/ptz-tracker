@@ -52,7 +52,7 @@ class RemoteControl(QObject):
         cfg = win.cfg.setdefault("remote", {})
         for k, v in DEFAULTS.items():
             cfg.setdefault(k, v if not isinstance(v, dict) else dict(v))
-        if not (isinstance(cfg["pin"], str) and len(cfg["pin"]) == 4 and cfg["pin"].isdigit()):
+        if not (isinstance(cfg["pin"], str) and len(cfg["pin"]) == rm.PIN_LEN and cfg["pin"].isdigit()):
             cfg["pin"] = rm.new_pin()
         if cfg["preview"] not in rm.PREVIEW_FPS:
             cfg["preview"] = "normal"

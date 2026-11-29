@@ -1,13 +1,10 @@
-"""Stage boundary: camera position readback (Canon HTTP API) + pixel <-> angle geometry.
+"""Stage boundary: camera positions + pixel <-> angle geometry. canon_http.CanonClient reads the position.
 
-The CR-N300 reports its position at /-wvhttp-01-/info.cgi in 1/100 degree:
+The CR-N300 reports its position in 1/100 degree:
     c.1.pan  (+ = right), c.1.tilt (+ = up), c.1.zoom (horizontal field of view)
 """
-import collections
 import math
-import threading
 import time
-import urllib.request
 from dataclasses import dataclass
 
 
@@ -17,75 +14,6 @@ class CamPos:
     tilt: float  # degrees, + = up
     hfov: float  # horizontal field of view, degrees
     t: float  # time.monotonic() of the reading
-
-
-class CanonPositionPoller:
-    """Polls the camera position on a background thread and keeps a short history,
-    so a video frame (which arrives ~0.3 s late) can be matched with where the camera was."""
-
-    def __init__(self, host, interval=0.08):
-        self.url = f"http://{host}/-wvhttp-01-/info.cgi?item=c.1.pan,c.1.tilt,c.1.zoom"
-        self.interval = interval
-        self.history = collections.deque(maxlen=60)
-        self.error = None
-        self._lock = threading.Lock()
-        self._run = True
-        self._thread = threading.Thread(target=self._loop, daemon=True)
-        self._thread.start()
-
-    def _read(self):
-        text = urllib.request.urlopen(self.url, timeout=1.0).read().decode()
-        d = dict(line.split(":=", 1) for line in text.splitlines() if ":=" in line)
-        return CamPos(int(d["c.1.pan"]) / 100, int(d["c.1.tilt"]) / 100, int(d["c.1.zoom"]) / 100, time.monotonic())
-
-    def _loop(self):
-        while self._run:
-            try:
-                p = self._read()
-                with self._lock:
-                    self.history.append(p)
-                self.error = None
-            except Exception as e:
-                self.error = str(e) or type(e).__name__
-                time.sleep(0.5)
-            time.sleep(self.interval)
-
-    def latest(self, max_age=1.0):
-        with self._lock:
-            if not self.history:
-                return None
-            p = self.history[-1]
-        return p if time.monotonic() - p.t <= max_age else None
-
-    def at(self, t):
-        """Reading closest to time t (for latency compensation)."""
-        with self._lock:
-            if not self.history:
-                return None
-            p = min(self.history, key=lambda h: abs(h.t - t))
-        return p if abs(p.t - t) < 1.0 else None
-
-    def settled(self, seconds=0.5, tol=0.05):
-        """True when the camera hasn't moved for `seconds`."""
-        now = time.monotonic()
-        with self._lock:
-            recent = [h for h in self.history if now - h.t <= seconds]
-        if len(recent) < 3 or recent[0].t > now - seconds * 0.7:
-            return False
-        return (
-            max(h.pan for h in recent) - min(h.pan for h in recent) < tol
-            and max(h.tilt for h in recent) - min(h.tilt for h in recent) < tol
-            and max(h.hfov for h in recent) - min(h.hfov for h in recent) < tol
-        )
-
-    def status(self):
-        p = self.latest()
-        if p is None:
-            return f"position: unavailable ({self.error or 'waiting'})"
-        return f"position: pan {p.pan:+.2f}°  tilt {p.tilt:+.2f}°  view {p.hfov:.1f}°"
-
-    def close(self):
-        self._run = False
 
 
 # ---------------------------------------------------------------- geometry (pinhole camera)

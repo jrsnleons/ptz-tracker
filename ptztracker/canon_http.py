@@ -75,8 +75,12 @@ class CanonClient:
             handlers = [urllib.request.HTTPDigestAuthHandler(mgr), urllib.request.HTTPBasicAuthHandler(mgr)]
         self._opener = urllib.request.build_opener(*handlers)
         self._user = user
-        self._headers = {"Authorization": "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()} if user else {}
+        # sent only after the camera asks for Basic: never put the password on the wire unasked (it may want Digest)
+        self._basic = {"Authorization": "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()} if user else {}
+        self._headers = {}
         self._digest = False  # set when the camera asks for Digest instead of Basic
+        self._open_after = 0.0  # no new session attempt before this (monotonic); a refused open isn't retried per command
+        self.session_error = None  # why control isn't possible, for the status line
         self._local = threading.local()  # one kept-open connection per thread (poll, writer)
         self.sid = None
         self.state = {}  # the camera's whole info list, as text
@@ -123,22 +127,36 @@ class CanonClient:
         except Exception:
             conn.close()
             raise
-        if r.status == 401 and self._user and "digest" in r.getheader("WWW-Authenticate", "").lower():
+        challenge = r.getheader("WWW-Authenticate", "").lower()
+        if r.status == 401 and self._user and "digest" in challenge:
             self._digest = True
             with self._opener.open(f"http://{self.host}{target}", timeout=timeout) as rr:
                 return rr.read()
+        if r.status == 401 and self._user and "basic" in challenge and not self._headers:
+            self._headers = self._basic
+            return self._keepalive(target, timeout, retry)
         if r.status >= 400:
             raise urllib.error.HTTPError(f"http://{self.host}{target}", r.status, r.reason, r.headers, None)
         return body
 
+    OPEN_RETRY = 10.0  # seconds before trying a refused session again
+
     def _open(self):
+        """Opens a control session, at most once per OPEN_RETRY after a refusal."""
+        if time.monotonic() < self._open_after:
+            return
         try:
             d = parse(self._get("open", {"s.priority": 40}))
             self.sid = d.get("s") or None
             log.info("Canon session %s (control: %s)", "open" if self.sid else "refused", d.get("s.authority.control", "?"))
+            self.session_error = None if self.sid else "the camera refused control"
         except Exception as e:
             self.sid = None
+            login = isinstance(e, urllib.error.HTTPError) and e.code == 401
+            self.session_error = "needs the camera login (Camera user / password)" if login else f"no control session ({e})"
             log.info("Canon session open failed, reading without one: %s", e)
+        if not self.sid:
+            self._open_after = time.monotonic() + self.OPEN_RETRY
 
     def _info(self, items=None):
         try:
@@ -222,17 +240,7 @@ class CanonClient:
         with self._lock:
             return self.state.get(key, default)
 
-    def thumbnail(self, n):
-        """JPEG bytes of preset n's thumbnail, or None. Blocking: call it off the GUI thread."""
-        try:
-            with self._opener.open(
-                f"http://{self.host}/{self.BASE}/thumbnail?" + urllib.parse.urlencode({"p": n, "s": self.sid or ""}), timeout=3
-            ) as r:
-                return r.read()
-        except Exception:
-            return None
-
-    # position history (same API the stage code used with CanonPositionPoller)
+    # position history, used by the worker, Homing and the stage code
     def latest(self, max_age=1.0):
         with self._lock:
             p = self.history[-1] if self.history else None
@@ -271,7 +279,7 @@ class CanonAPI(PTZBase):
     def __init__(self, client: CanonClient, zoom_linked=lambda: True):
         self.c = client
         self.zoom_linked = zoom_linked  # () -> bool. RCCA's "Control by zoom position": the camera slows pan/tilt when zoomed in
-        self._pt = None
+        self._pt = self._zoom = None  # last continuous commands sent; cleared whenever the camera moves another way
 
     def _lo(self, axis):
         return num(self.c.snapshot(), f"c.1.{axis}.speed.min", 10)
@@ -290,11 +298,14 @@ class CanonAPI(PTZBase):
 
     def zoom(self, speed):
         if speed == 0:
-            self.c.send("zoom", {"zoom": "stop"})
-            return
-        d = self.c.snapshot()
-        w = zoom_wire(speed, num(d, "c.1.zoom.speed.max", 15), num(d, "c.1.zoom.speed.min", 0))
-        self.c.send("zoom", {"zoom": "tele" if speed > 0 else "wide", "zoom.speed": w})
+            q = {"zoom": "stop"}
+        else:
+            d = self.c.snapshot()
+            w = zoom_wire(speed, num(d, "c.1.zoom.speed.max", 15), num(d, "c.1.zoom.speed.min", 0))
+            q = {"zoom": "tele" if speed > 0 else "wide", "zoom.speed": w}
+        if q != self._zoom:  # tracking calls this every frame; a repeat would only delay the next pan command
+            self._zoom = q
+            self.c.send("zoom", q)
 
     # focus / autofocus words are unconfirmed on the CR-N300 (RCCA's code only showed focus.action=one_shot)
     def focus(self, speed):
@@ -312,24 +323,23 @@ class CanonAPI(PTZBase):
         q = {"pan": int(round(pan * 100)), "tilt": int(round(tilt * 100))}
         for axis in ("pan", "tilt"):  # stay inside the camera's range when it reports one
             q[axis] = max(num(d, f"c.1.{axis}.min", q[axis]), min(num(d, f"c.1.{axis}.max", q[axis]), q[axis]))
-        self._pt = None  # the next continuous move must go out even if it equals the last one
+        self._pt = self._zoom = None  # the next continuous move must go out even if it equals the last one
         self.c.send("pt", q)
 
     def home(self):
         self.recall_preset(1)  # RCCA's Home is preset 1
 
     def stop(self):
-        self._pt = None
+        self._pt = self._zoom = None
         self.c.send("pt", {"pan": "stop", "tilt": "stop"})
         self.c.send("zoom", {"zoom": "stop"})
 
-    def recall_preset(self, n, speed=None, time_ms=None):
-        """speed / time_ms: camera units (p.ptzspeed.min..max / p.ptztime.min..max). Neither: the preset's saved speed."""
+    def recall_preset(self, n, speed=None):
+        """speed: camera units (p.ptzspeed.min..max). None: the preset's saved speed."""
+        self._pt = self._zoom = None  # the preset move replaces any continuous move; the next one must go out
         q = {"p": n}
         if speed is not None:
             q["p.ptzspeed"] = int(speed)
-        elif time_ms is not None:
-            q["p.ptztime"] = int(time_ms)
         elif "on" in self.c.value("p.ptzspeed.saved.list", ""):
             q["p.ptzspeed.saved"] = "on"
         self.c.send("preset", q)
@@ -351,6 +361,6 @@ class CanonAPI(PTZBase):
         self.c.close()
 
     def status(self):
-        if self.c.error:
-            return f"Canon API {self.c.host}: {self.c.error}"
+        if self.c.error or self.c.session_error:
+            return f"Canon API {self.c.host}: {self.c.error or self.c.session_error}"
         return f"Canon API {self.c.host}: {'session open' if self.c.sid else 'connecting…'}"

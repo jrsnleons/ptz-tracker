@@ -981,7 +981,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         """A click turns the camera to centre that spot (tracking stops, or it would pull the camera back). With
         "Move the camera from the video" off, or no position / absolute moves, a click picks the head under it."""
         d = self.view.data or {}
-        pos = d.get("pos")
+        # the worker only attaches a position when a stage is drawn; read it here so aiming works without one
+        pos = d.get("pos") or (self.poller.at(time.monotonic() - self.stage.video_latency) if self.poller else None)
         if not self.view.drive or pos is None or "aim" not in self._caps():
             self.worker.click(x, y)
             return

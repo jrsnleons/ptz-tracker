@@ -27,12 +27,13 @@ PREVIEW_FPS = {"off": 0, "low": 5, "normal": 10}
 PREVIEW_WIDTH = 640
 PIN_TRIES = 5  # wrong PINs in a row before pairing locks for PIN_LOCKOUT seconds
 PIN_LOCKOUT = 30.0
+PIN_LEN = 6  # 600 guesses an hour get past 4 digits in about 17 h; 6 digits take about 70 days
 HOLD_KINDS = ("joy", "zoom", "focus")
 ACTIONS = {"track", "release", "stop", "home", "stage_shot", "focus_once", "focus_auto", "speed", "auto_pick", "pick", "preset"}
 
 
 def new_pin():
-    return f"{secrets.randbelow(10000):04d}"
+    return f"{secrets.randbelow(10**PIN_LEN):0{PIN_LEN}d}"
 
 
 def lan_ip():

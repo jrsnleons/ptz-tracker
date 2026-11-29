@@ -28,12 +28,9 @@ def _word(v):
 
 CONTROLS = {
     "shooting": ("Shooting mode", _word),  # RCCA's key: full auto, program, ..., low light, spotlight
-    # light metering (standard / backlight / spotlight): RCCA never sends it, so the key is a guess; whichever of these
-    # the camera reports shows as a drop-down
+    # center / spotlight / backlight on the CR-N300 (canon_probe). It also reports ae.photometry with the same list;
+    # only one is shown, or the panel would have two identical rows.
     "me.photometry": ("Light metering", _word),
-    "ae.photometry": ("Light metering", _word),
-    "me.metering": ("Light metering", _word),
-    "photometry": ("Light metering", _word),
     "exp": ("Exposure", str),
     "me.brightness": ("AE level", _scaled(4, sign=True)),
     "me.diaphragm": ("Iris", lambda v: f"F{int(v) / 100:g}"),

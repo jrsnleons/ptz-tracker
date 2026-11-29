@@ -24,7 +24,7 @@ Python 3.12. Mac venv is `.venv` (created by `./run.sh` with `uv`); Windows uses
   - `MainWindow`: all panels, Settings dialog (Shortcuts, Picture, About), key handling via `eventFilter`, config load/save, update bar.
 - Pure logic lives in small modules so it can be tested without Qt or hardware:
   - `tracking.py`: `TargetTracker` (IoU-based target persistence), `PID`, `TrackSettings`, `CamController` (error → pan/tilt/zoom speed).
-  - `stage.py`: stage boundary, `CanonPositionPoller` (reads pan/tilt/zoom from the camera's web API when Camera IP is set), pixel↔angle maths, `Homing` state machine for the return-to-stage-shot trip.
+  - `stage.py`: stage boundary, `CamPos` (camera position; `canon_http.CanonClient` reads it), pixel↔angle maths, `Homing` state machine for the return-to-stage-shot trip.
   - `motion.py`: manual speed levels, legacy `manual_speed` migration, ease `Ramp`, diagonal normalising, zoom-scaled speed.
   - `keys.py`: `Binds` action→keys map (two keys per action, `QKeySequence` strings), preset banks.
   - `picture.py`: exposure/white-balance values, looks and send groups for NDI PTZ / VISCA (which cannot read the picture back).

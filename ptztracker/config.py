@@ -57,12 +57,24 @@ def load_config():
         cfg["tracking"] = tracking
         cfg["stage"] = stage
         cfg["remote"] = remote if isinstance(remote, dict) else {}
-    except (OSError, ValueError):
+    except FileNotFoundError:
         pass
+    except (OSError, ValueError, TypeError, AttributeError):
+        # keep the unreadable file: the next save would otherwise overwrite it with defaults
+        log.exception("config.json could not be read; kept as config.json.bad, starting from defaults")
+        try:
+            os.replace(CONFIG_PATH, CONFIG_PATH + ".bad")
+        except OSError:
+            pass
     return motion.migrate_speed(cfg)
 
 
 def save_config(cfg):
+    """Writes a temp file and swaps it in, so a crash mid-write never leaves a half-written config.json."""
     os.makedirs(CONFIG_DIR, exist_ok=True)
-    with open(CONFIG_PATH, "w") as f:
+    tmp = CONFIG_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, CONFIG_PATH)
