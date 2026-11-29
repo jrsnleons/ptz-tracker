@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import canon_http, gostream, keys, motion, picture, platform_paths
+from .monitor_ui import MonitorWindow
 from .remote_ui import RemoteControl
 from . import ptz as ptzmod
 from .detector import HeadDetector, default_model_path
@@ -241,6 +242,11 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.perf = label("", "perf")
         h.addWidget(self.perf)
         h.addSpacing(12)
+        mon = nofocus(QPushButton("Program monitor…"))
+        mon.setToolTip("Watch a second NDI source (e.g. the program feed) in its own window")
+        mon.clicked.connect(self.open_monitor)
+        mon.setEnabled(bool(self.finder))
+        h.addWidget(mon)
         gear = nofocus(QPushButton("Settings"))
         gear.setToolTip(f"Settings ({MOD}+,)" if MOD == "Ctrl" else "Settings (⌘,)")
         gear.clicked.connect(lambda: self.open_settings())
@@ -1625,7 +1631,15 @@ class MainWindow(UpdateMixin, QMainWindow):
         )
         save_config(self.cfg)
 
+    def open_monitor(self):
+        if self.monitor is None or not self.monitor.isVisible():
+            self.monitor = MonitorWindow(self.cfg)
+        self.monitor.show()
+        self.monitor.raise_()
+
     def closeEvent(self, e):
+        if getattr(self, "monitor", None):
+            self.monitor.close()
         self.remote.shutdown()
         self._save()
         self.disconnect_camera()
