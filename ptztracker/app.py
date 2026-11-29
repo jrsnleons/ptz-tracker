@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import canon_http, director, gostream, keys, motion, picture, platform_paths
+from .monitor_ui import MonitorWindow
 from .planner_ui import PlannerWindow
 from .remote_ui import RemoteControl
 from . import ptz as ptzmod
@@ -132,6 +133,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.dir_sources = None  # (ProPresenter address, audio device) the running watch/audio use
         self.audio_src = self.audio_io = self.audio_cues = None
         self.planner = None
+        self.monitor = None
         self.dir_timer = QTimer(self, interval=100, timeout=self._director_tick)
         self.pp_slide.connect(self._pp_slide)
 
@@ -257,6 +259,11 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.perf = label("", "perf")
         h.addWidget(self.perf)
         h.addSpacing(12)
+        mon = nofocus(QPushButton("Program monitor…"))
+        mon.setToolTip("Watch a second NDI source (e.g. the program feed) in its own window")
+        mon.clicked.connect(self.open_monitor)
+        mon.setEnabled(bool(self.finder))
+        h.addWidget(mon)
         plan = nofocus(QPushButton("Director planner"))
         plan.setToolTip("Plan the camera shots for each song before the service")
         plan.clicked.connect(self.open_planner)
@@ -1672,6 +1679,12 @@ class MainWindow(UpdateMixin, QMainWindow):
         return True
 
     # ---------------- auto director
+    def open_monitor(self):
+        if self.monitor is None or not self.monitor.isVisible():
+            self.monitor = MonitorWindow(self.cfg)
+        self.monitor.show()
+        self.monitor.raise_()
+
     def open_planner(self):
         if self.planner is None:
             self.planner = PlannerWindow(self.cfg, self.preset_name, self._director_settings_changed)
@@ -1816,6 +1829,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         self._director_stop()
         if self.planner:
             self.planner.close()
+        if self.monitor:
+            self.monitor.close()
         self.remote.shutdown()
         self._save()
         self.disconnect_camera()

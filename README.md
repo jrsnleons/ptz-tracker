@@ -47,6 +47,10 @@ The first time it connects, macOS will ask to allow **Local Network** access. Cl
 
 The Camera IP is used whatever the control choice: it reads the position (stage boundary), the presets and the picture settings. VISCA over IP must be turned on in the camera's web settings. If it doesn't respond, try ticking "Raw VISCA". If the camera's DHCP address changes, update the IP. RTSP and webcams also work as video inputs, but RTSP adds latency, so NDI is better for tracking. The Canon API path was built from Canon's app and is not yet checked on the church CR-N300: run `python -m tests.canon_probe 192.168.254.122 > canon-probe.txt` there first (it moves nothing).
 
+### Program monitor
+
+*Program monitor…* (top bar) opens a small resizable window with a second NDI source, for watching the program feed while the main view stays on the PTZ camera (tracking always uses the main view). It uses its own low-bandwidth receiver and drops frames when busy, and remembers the source (`"monitor_ndi"`). The Osee GoStream Deck has no NDI output, so to see the program feed on other PCs install the DistroAV (OBS NDI) plugin in OBS on the streaming PC, enable *NDI Main Output* there, and pick that source in Program monitor.
+
 ## Using it
 
 - **Drag on the video** to move the camera (drag toward where it should look; further = faster, up to the dashed ring). An arrow shows the drag. The speed comes from the drag length, not the Pan / tilt speed slider. **Scroll wheel** zooms. A click turns the camera to centre that spot (Canon API; tracking stops). *Move the camera from the video* under Manual turns dragging and click-to-aim off; then a click picks the head to follow, as before.
