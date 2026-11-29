@@ -348,7 +348,11 @@ class CanonAPI(PTZBase):
         self.c.send("preset", q)
 
     def store_preset(self, n, name=None, speed=None):
-        q = {"p": n, "ptz": "enabled", "focus": "enabled", "exp": "enabled", "wb": "enabled", "thumbnail": "enabled"}
+        # shortcut: the camera stored exp/wb as disabled with the short names and has cp/is too, so send both spellings
+        # (short and content.<x>); verify on the camera (store spare preset 90, read back p.90.content.*), then drop the unused one.
+        q = {"p": n, "thumbnail": "enabled"}
+        for k in ("ptz", "focus", "exp", "wb", "cp", "is"):
+            q[k] = q[f"content.{k}"] = "enabled"
         q["name"] = name if name is not None else self.c.value(f"p.{n}.name.utf8", f"Preset {n}")
         if speed is not None:
             q["ptz.speed"] = int(speed)

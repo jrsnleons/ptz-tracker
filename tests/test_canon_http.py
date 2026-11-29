@@ -135,6 +135,7 @@ def main():
     cam.store_preset(2, speed=25)
     q = wait(lambda: sent("preset/set")) and sent("preset/set")[-1]
     check("store keeps the camera's name and sends the speed", q and q["name"] == "Choir" and q["ptz.speed"] == "25", q)
+    check("store enables every content part", q and all(q[k] == q["content." + k] == "enabled" for k in ("ptz", "focus", "exp", "wb", "cp", "is")), q)
     Camera.requests.clear()
     cam.set("me.brightness", 4)
     check("picture write by control name", wait(lambda: sent()) and sent()[-1].get("me.brightness") == "4", sent())
