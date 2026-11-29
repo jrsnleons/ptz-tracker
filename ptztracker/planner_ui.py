@@ -180,7 +180,6 @@ class PlannerWindow(QWidget):
         i = c.findData(current) if current is not None else 0
         c.setCurrentIndex(max(0, i))
         c.setFocusPolicy(Qt.StrongFocus)
-        c.wheelEvent = lambda e: e.ignore()  # scrolling the list must not change shots
         return c
 
     def _secs_spin(self, current, blank, on_change):
@@ -191,7 +190,6 @@ class PlannerWindow(QWidget):
         s.setSpecialValueText(blank)
         s.setValue(current or 1)
         s.setFocusPolicy(Qt.StrongFocus)
-        s.wheelEvent = lambda e: e.ignore()
         s.valueChanged.connect(lambda v: on_change(None if v == 1 else v))
         return s
 
