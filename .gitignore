@@ -5,4 +5,5 @@ __pycache__/
 build/
 dist/
 .venv-win/
-sim/  # ProPresenter snapshots (song lyrics) for ptztracker.sim
+# ProPresenter snapshots (song lyrics) for ptztracker.sim
+sim/
