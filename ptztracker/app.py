@@ -14,6 +14,9 @@ from PySide6.QtCore import QEvent, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QIcon
 from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
 from PySide6.QtWidgets import (
+    QAbstractScrollArea,
+    QAbstractSlider,
+    QAbstractSpinBox,
     QApplication,
     QCheckBox,
     QComboBox,
@@ -28,6 +31,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QScrollBar,
     QSpinBox,
     QStackedWidget,
     QTabWidget,
@@ -176,7 +180,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         scroll.setObjectName("railScroll")
         scroll.setWidget(self.rail)
         scroll.setWidgetResizable(True)
-        scroll.setFixedWidth(360)
+        scroll.setFixedWidth(440)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         body = QHBoxLayout()
@@ -672,7 +676,7 @@ class MainWindow(UpdateMixin, QMainWindow):
             b.setObjectName("preset")
             # height is in STYLE (#preset): the setStyleSheet in _refresh_presets re-polishes the button and would reset
             # a setFixedHeight to the general QPushButton min-height, clipping the name line.
-            # A long name must not widen the button: five wide buttons overflow the 360 px rail, which then squeezes
+            # A long name must not widen the button: five wide buttons overflow the 440 px rail, which then squeezes
             # every row and clips the name line away. Names are elided to the button's width instead.
             b.setMinimumWidth(1)
             b.clicked.connect(lambda _=False, n=i + 1: self.preset(n))
@@ -694,6 +698,17 @@ class MainWindow(UpdateMixin, QMainWindow):
         row.addWidget(self.store_btn, 1)
         row.addWidget(self.bank_btn, 1)
         v.addLayout(row)
+        self.pspeed_box = QWidget()  # Canon API only: shown by _refresh_presets
+        h = QHBoxLayout(self.pspeed_box)
+        h.setContentsMargins(0, 0, 0, 0)
+        self.pspeed_saved = nofocus(QCheckBox("Camera's speed"))
+        self.pspeed_saved.setToolTip("Recall presets at the speed saved with them, or untick to use the slider")
+        self.pspeed = slider(1, 100, 100, lambda _v: self._pspeed_changed(), scale=1, fmt=lambda x: f"{x:g}")
+        h.addWidget(label("Preset speed", "muted"))
+        h.addWidget(self.pspeed_saved)
+        h.addWidget(self.pspeed, 1)
+        self.pspeed_saved.toggled.connect(lambda _on: self._pspeed_changed())
+        v.addWidget(self.pspeed_box)
         self._on_binds(self._refresh_presets)
         return v
 
@@ -703,11 +718,27 @@ class MainWindow(UpdateMixin, QMainWindow):
 
     def preset_speed(self, n):
         """Recall speed for preset n (camera units), or None for the speed the camera saved with it."""
-        return self.cfg["preset_speeds"].get(str(n)) if "preset_speed" in self._caps() else None
+        if "preset_speed" not in self._caps():
+            return None
+        return self.cfg["preset_speeds"].get(str(n)) or self.cfg["preset_speed_default"]
+
+    def _pspeed_changed(self):
+        saved = self.pspeed_saved.isChecked()
+        self.pspeed.setEnabled(not saved)
+        self.cfg["preset_speed_default"] = None if saved else int(self.pspeed.slider.value())
 
     def _refresh_presets(self):
         if not hasattr(self, "preset_btns"):
             return
+        self.pspeed_box.setVisible("preset_speed" in self._caps())
+        lo, hi = canon_http.num(self.canon_info, "p.ptzspeed.min", 1), canon_http.num(self.canon_info, "p.ptzspeed.max", 100)
+        d = self.cfg["preset_speed_default"]
+        for w, f in ((self.pspeed.slider, lambda w: (w.setRange(int(lo), int(hi)), w.setValue(int(d) if d else int(hi)))),
+                     (self.pspeed_saved, lambda w: w.setChecked(not d))):
+            w.blockSignals(True)  # showing the saved value must not write it back
+            f(w)
+            w.blockSignals(False)
+        self.pspeed.setEnabled(bool(d))
         stage_n = self.stage.home_preset
         for i, b in enumerate(self.preset_btns):
             n = i + 1
@@ -789,7 +820,7 @@ class MainWindow(UpdateMixin, QMainWindow):
             ) != QMessageBox.Yes:
                 self.store_btn.setChecked(False)
                 return
-            sp = self.preset_speed(n)
+            sp = self.cfg["preset_speeds"].get(str(n)) if "preset_speed" in self._caps() else None  # the default is for recall only
             self.cam.store_preset(n, speed=sp) if sp else self.cam.store_preset(n)
             self.statusBar().showMessage(f"Stored preset {n}")
             self.store_btn.setChecked(False)
@@ -1599,6 +1630,14 @@ class MainWindow(UpdateMixin, QMainWindow):
         }
 
     def eventFilter(self, obj, e):
+        if e.type() == QEvent.Wheel and isinstance(obj, (QAbstractSlider, QComboBox, QAbstractSpinBox)) and not isinstance(obj, QScrollBar):
+            # scrolling a panel must never change a value; hand the wheel to the scroll area around it so it still scrolls
+            area = obj.parentWidget()
+            while area is not None and not isinstance(area, QAbstractScrollArea):
+                area = area.parentWidget()
+            if area is not None:
+                QApplication.sendEvent(area.viewport(), e)
+            return True
         if e.type() not in (QEvent.KeyPress, QEvent.KeyRelease) or not self.isActiveWindow():
             return False
         if isinstance(QApplication.focusWidget(), (QLineEdit, QSpinBox, QComboBox)):
