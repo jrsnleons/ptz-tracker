@@ -68,7 +68,9 @@ def main():
     check("verify rejects a wrong hash", not updater.verify_sha256(f, "0" * 64))
     check("verify rejects when no hash is given", not updater.verify_sha256(f, None) and not updater.verify_sha256(f, ""))
 
-    check("mac bundle from the executable path", updater.mac_bundle("/Applications/PTZ Tracker.app/Contents/MacOS/PTZ Tracker") == "/Applications/PTZ Tracker.app")
+    exe = os.path.join(os.path.abspath(os.sep), "Applications", "PTZ Tracker.app", "Contents", "MacOS", "PTZ Tracker")
+    want = os.path.join(os.path.abspath(os.sep), "Applications", "PTZ Tracker.app")
+    check("mac bundle from the executable path", updater.mac_bundle(exe) == want, updater.mac_bundle(exe))
     check("no bundle when run from source", updater.mac_bundle("/usr/local/bin/python3") is None)
     check("from source the app does not self-update", not updater.can_self_update())
     check("mac helper waits for the pid and clears quarantine", "kill -0" in updater.MAC_HELPER and "com.apple.quarantine" in updater.MAC_HELPER and "open" in updater.MAC_HELPER)
