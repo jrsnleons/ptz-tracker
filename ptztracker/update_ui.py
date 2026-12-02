@@ -8,7 +8,6 @@ from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QFrame,
     QHBoxLayout,
     QMessageBox,
@@ -20,7 +19,8 @@ from PySide6.QtWidgets import (
 
 from . import platform_paths, updater
 from .version import __version__
-from .widgets import label, nofocus, setting
+from . import anim
+from .widgets import Switch, label, nofocus, setting
 
 log = logging.getLogger("ptztracker")
 
@@ -69,7 +69,11 @@ class UpdateMixin:
         bl.addWidget(check, 0, Qt.AlignLeft)
         bl.addWidget(self.about_status)
         v.addWidget(setting("Updates", "Updates download in the background and never install while you are tracking", box))
-        auto = QCheckBox("Check automatically")
+        motion_sw = Switch("Reduce motion")
+        motion_sw.setChecked(self.cfg["reduce_motion"])
+        motion_sw.toggled.connect(self._reduce_motion)
+        v.addWidget(setting("Appearance", "Turns off the animations. They also pause by themselves while the video runs below 15 fps", motion_sw))
+        auto = Switch("Check automatically")
         auto.setChecked(self.cfg["update_auto"])
         auto.toggled.connect(lambda on: self.cfg.__setitem__("update_auto", on))
         v.addWidget(setting("Automatic checks", "A few seconds after launch and every 6 hours. Does nothing if the network is offline", auto))
@@ -79,6 +83,9 @@ class UpdateMixin:
         v.addWidget(setting("Releases", "Every version, with notes", page))
         v.addStretch(1)
         return w
+
+    def _reduce_motion(self, on):
+        self.cfg["reduce_motion"] = anim.reduced = bool(on)
 
     def _auto_check(self):
         if self.cfg["update_auto"]:

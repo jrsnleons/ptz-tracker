@@ -41,6 +41,9 @@ DEFAULT_CONFIG = {
     "update_auto": True,
     "update_skip": "",
     "auto_pick": True,
+    "reduce_motion": False,  # Settings > About: animations off
+    "picture_open": False,  # rail tiles folded open (Picture, Stage)
+    "stage_open": False,
     "tracking": asdict(TrackSettings()),
     "stage": asdict(StageSettings()),
     "remote": {},  # phone/tablet remote control; remote_ui.DEFAULTS fills it in

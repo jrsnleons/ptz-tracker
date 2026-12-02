@@ -9,7 +9,7 @@ import time
 
 from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPixmap
-from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from . import remote as rm
 from .stage import pixel_to_angle
@@ -274,7 +274,7 @@ class RemoteControl(QObject):
 
     # ---------------- settings tab
     def tab(self):
-        from .widgets import label, setting
+        from .widgets import Switch, label, setting
 
         w = QWidget()
         grid = QGridLayout(w)
@@ -284,7 +284,7 @@ class RemoteControl(QObject):
 
         left = QVBoxLayout()
         left.setSpacing(14)
-        self.enable_check = QCheckBox("Allow phones and tablets to control the camera")
+        self.enable_check = Switch("Allow phones and tablets to control the camera")
         self.enable_check.setChecked(self.cfg["enabled"])
         self.enable_check.toggled.connect(self.set_enabled)
         left.addWidget(setting("Remote control", "Only on this network, while PTZ Tracker is open. Off until you turn it on.", self.enable_check))
@@ -296,8 +296,7 @@ class RemoteControl(QObject):
         pin_row = QWidget()
         pr = QHBoxLayout(pin_row)
         pr.setContentsMargins(0, 0, 0, 0)
-        self.pin_label = label("", "cardTitle")
-        self.pin_label.setStyleSheet("color: #F5A524; letter-spacing: 4px;")
+        self.pin_label = label("", "pin")
         new_pin = QPushButton("New PIN")
         new_pin.setToolTip("Devices already paired stay paired. Use Forget all to unpair them")
         new_pin.clicked.connect(self.new_pin)
@@ -314,7 +313,7 @@ class RemoteControl(QObject):
         self.preview_combo.setFixedWidth(180)
         left.addWidget(setting("Video preview", "A small picture with the head boxes, for tapping on a head. Tracking runs here at full rate either way", self.preview_combo))
 
-        self.store_check = QCheckBox("Let remotes store presets")
+        self.store_check = Switch("Let remotes store presets")
         self.store_check.setChecked(self.cfg["allow_store"])
         self.store_check.toggled.connect(self._store_changed)
         left.addWidget(setting("Presets", "The stage shot preset can only be stored from this PC", self.store_check))

@@ -42,7 +42,7 @@ class MonitorWindow(QWidget):
         self.pic.setAlignment(Qt.AlignCenter)
         self.pic.setMinimumSize(160, 90)
         self.pic.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)  # a pixmap must not pin the window size
-        self.pic.setStyleSheet("background: #000; color: #888;")
+        self.pic.setObjectName("monitor")
         v.addWidget(self.pic, 1)
         self.timer = QTimer(self, interval=40, timeout=self._tick)
         self.timer.start()
