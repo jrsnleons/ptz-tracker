@@ -114,6 +114,8 @@ class Homing:
         self.t = time.monotonic()
         self.tries = 0
         self.result = None  # set when done: "preset", "preset, 2nd try", "driven there", "gave up"
+        self.progress = None  # 0..1 of the way back, once the position readback shows where we started
+        self._e0 = 0.0
         cam.stop()
 
     def _arrived(self, p):
@@ -136,6 +138,11 @@ class Homing:
         if self.phase == "done":
             return True
         pos = self.poller.latest() if self.poller else None
+        if pos is not None and self.home is not None:
+            h = self.home
+            e = max(abs(pos.pan - h["pan"]), abs(pos.tilt - h["tilt"]), abs(pos.hfov - h["hfov"]))
+            self._e0 = max(self._e0, e)  # furthest it has been from the stage shot on this trip
+            self.progress = 1.0 - e / self._e0 if self._e0 else 1.0
 
         if self.phase == "stopping":
             if now - self.t >= self.SETTLE:

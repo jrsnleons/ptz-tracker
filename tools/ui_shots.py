@@ -61,6 +61,13 @@ def main(out):
     w._show_frame(data)
     app.processEvents()
     w.grab().save(os.path.join(out, "main.png"))
+    # motion states: stacked toasts, the track button looking for a head, the homing banner with its progress
+    w.view.toast("Pan / tilt speed 9")
+    w.view.toast("Preset keys 11–20")
+    time.sleep(0.3)
+    w._show_frame(dict(data, box=None, stage_state="homing", home_progress=0.6))
+    app.processEvents()
+    w.grab().save(os.path.join(out, "motion.png"))
     w.set_tracking(False)
     time.sleep(0.3)
     w._show_frame(data)

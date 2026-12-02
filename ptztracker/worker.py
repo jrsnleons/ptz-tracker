@@ -351,6 +351,7 @@ class TrackerWorker(QThread):
                         "bounds": shown if (self.stage.enabled or self.show_bounds) else None,
                         "off_stage": len(dets) - int(on_mask.sum()),
                         "stage_state": self.stage_state if (self.homing is not None or (stage_on and self.tracking_enabled)) else None,
+                        "home_progress": self.homing.progress if self.homing is not None else None,
                     }
                 )
             except Exception as e:  # never let one bad frame kill the video thread

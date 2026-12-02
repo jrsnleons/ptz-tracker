@@ -284,7 +284,7 @@ class RemoteServer:
 
         return web.json_response(
             {"name": "PTZ Remote", "short_name": "PTZ Remote", "start_url": "/", "display": "standalone",
-             "background_color": "#121314", "theme_color": "#121314",
+             "background_color": "#121110", "theme_color": "#121110",
              "icons": [{"src": "/icon.png", "sizes": "512x512", "type": "image/png"}]}
         )  # fmt: skip
 

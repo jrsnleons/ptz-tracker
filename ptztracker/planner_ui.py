@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPushButton,
     QSpinBox,
     QSplitter,
@@ -36,7 +37,7 @@ from PySide6.QtWidgets import (
 
 from . import director, pp_snapshot, sim
 from .config import save_config
-from .widgets import AMBER, label, section
+from .widgets import AMBER, EmptyHint, check_address, label, section
 
 PRESETS = range(1, 21)
 
@@ -71,8 +72,10 @@ class PlannerWindow(QWidget):
         top = QHBoxLayout()
         self.addr = QLineEdit(self.dcfg["propresenter"])
         self.addr.setPlaceholderText("ProPresenter address, e.g. 192.168.254.50:50001")
+        check_address(self.addr)
         self.addr.editingFinished.connect(self._addr_changed)
         load = QPushButton("Load songs")
+        load.setObjectName("primary")
         load.clicked.connect(self.load_songs)
         active = QPushButton("Open live song")
         active.setToolTip("The song ProPresenter is showing now")
@@ -82,25 +85,27 @@ class PlannerWindow(QWidget):
         top.addWidget(self.addr, 1)
         top.addWidget(load)
         top.addWidget(active)
-        v.addLayout(top)
-        files = QHBoxLayout()
+        more = QPushButton("Files")
+        more.setObjectName("chip")
+        more.setToolTip("Snapshots of ProPresenter's playlist, and plans to move between computers")
+        menu = QMenu(more)
+        menu.setToolTipsVisible(True)
         for text, tip, fn in (
             ("Save snapshot…", "Practice day: save today's playlist from ProPresenter to one file, to plan elsewhere", self.save_snapshot),
             ("Open snapshot…", "Plan from a saved snapshot, with no ProPresenter", self.open_snapshot),
             ("Export plans…", "Save every song's plan to a file, for another computer", self.export_plans),
             ("Import plans…", "Add plans from a file; songs in the file replace the same songs here", self.import_plans),
         ):
-            b = QPushButton(text)
-            b.setToolTip(tip)
-            b.clicked.connect(fn)
-            files.addWidget(b)
-        files.addStretch(1)
-        v.addLayout(files)
+            menu.addAction(text, fn).setToolTip(tip)
+        more.setMenu(menu)
+        top.addWidget(more)
+        v.addLayout(top)
         v.addWidget(self.status)
 
         split = QSplitter(Qt.Horizontal)
         self.songs = QListWidget()
         self.songs.currentItemChanged.connect(lambda it, _old: it and self.open_song(it.data(Qt.UserRole)))
+        EmptyHint(self.songs, "No songs yet.\n\nType ProPresenter's address above and press Load songs, or open a snapshot from Files.")
         split.addWidget(self.songs)
         right = QWidget()
         rv = QVBoxLayout(right)
@@ -118,10 +123,12 @@ class PlannerWindow(QWidget):
         self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)  # lyrics get the room, not the time box
         self.tree.setColumnWidth(1, 220)
         self.tree.setColumnWidth(2, 150)
+        EmptyHint(self.tree, "Pick a song on the left to plan its camera shots.")
         rv.addWidget(self.tree, 3)
         rv.addLayout(section("Check plan"))
         self.check = QListWidget()
         self.check.setWordWrap(True)
+        EmptyHint(self.check, "Once a song is open, every camera switch in it is listed here to check.")
         rv.addWidget(self.check, 2)
         split.addWidget(right)
         split.setSizes([280, 800])

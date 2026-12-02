@@ -48,17 +48,25 @@ def main():
     sw.setChecked(True)
     check("Reduce motion: the knob jumps", not sw._f.running() and sw._f.t == 1.0, sw._f.t)
 
-    row = widgets.slider(1, 16, 8, lambda _v: None, 1, lambda x: str(round(x)), leds=True)
-    s = row.slider
-    s.resize(160, 22)
-    check("LED slider keeps the QSlider value API", s.value() == 8 and s.maximum() == 16)
-    check("LED slider: left edge is the minimum, right edge the maximum", s._from_x(0) == 1 and s._from_x(159) == 16, (s._from_x(0), s._from_x(159)))
-    row.set(12)
-    check("row.set moves it silently", s.value() == 12)
-    zoom = widgets.LedSlider()
-    zoom.setRange(1, 100)
-    zoom.resize(160, 22)
-    check("100 steps draw as 16 dots, the last dot is 100", zoom._n() == 16 and zoom._from_x(159) == 100)
+    got = []
+    pan = widgets.dial("Pan / tilt", 1, 16, 8, got.append, 1, lambda x: str(round(x)))
+    check("Dial keeps the slider row API (.slider, value)", pan.slider is pan and pan.value() == 8 and pan.maximum() == 16)
+    pan.set(12)
+    check("dial.set moves it silently", pan.value() == 12 and got == [], got)
+    pan.setValue(20)
+    check("Dial clamps to its range and reports in caller units", pan.value() == 16 and got == [16.0], got)
+    zoom = widgets.dial("Zoom", 0.01, 1.0, 0.5, got.append, 100, lambda x: f"{round(x * 100)}%", step=5)
+    zoom.set(0.77)
+    check("zoom dial works in 0-1 like the old slider", zoom.value() == 77 and abs(zoom._frac() - 76 / 99) < 1e-9)
+    zoom._press = (100.0, 50)  # a drag 80 px up from 50 % on a 160 px range adds half the span
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtCore import Qt as _Qt
+    zoom.mouseMoveEvent(QMouseEvent(QMouseEvent.MouseMove, QPointF(40, 20), QPointF(40, 20), _Qt.LeftButton, _Qt.LeftButton, _Qt.NoModifier))
+    check("dragging up turns the dial up", zoom.value() == 100, zoom.value())
+    zoom.grab()  # paints without error, enabled and disabled
+    zoom.setEnabled(False)
+    zoom.grab()
 
     anim.reduced = True
     body = QLabel("body")
@@ -89,8 +97,53 @@ def main():
 
     worst = min(contrast(widgets.INK3, bg) for bg in (widgets.TILE, widgets.RAISED, widgets.PANEL, widgets.GROUND))
     check("hint text (INK3) is at least 4.5:1 on every surface", worst >= 4.5, round(worst, 2))
-    check("white text on the selection colour is at least 4.5:1", contrast("#FFFFFF", widgets.ACCENT) >= 4.5, round(contrast("#FFFFFF", widgets.ACCENT), 2))
+    check("text on the selection / active colour is at least 4.5:1", contrast(widgets.ON_ACTIVE, widgets.ACCENT) >= 4.5, round(contrast(widgets.ON_ACTIVE, widgets.ACCENT), 2))
+    check("off switch track is at least 3:1 on a tile", contrast(widgets.OFF, widgets.TILE) >= 3, round(contrast(widgets.OFF, widgets.TILE), 2))
+    check("no lime left in the look", "C6F432" not in widgets.STYLE.upper())
     check("focus border (ACCENT) is at least 3:1 on a field", contrast(widgets.ACCENT, widgets.RAISED) >= 3, round(contrast(widgets.ACCENT, widgets.RAISED), 2))
+
+    va = widgets.valid_address
+    good = ["", "192.168.254.122", "192.168.254.50:50001", "propresenter.local", "camera-1:80"]
+    bad = ["192.168.254", "192.168.1.300", "10.0.0.1:", "10.0.0.1:99999", "my camera", "http://10.0.0.1"]
+    check("valid_address takes IPs, names and :port", all(va(x) for x in good), [x for x in good if not va(x)])
+    check("valid_address refuses half addresses and junk", not any(va(x) for x in bad), [x for x in bad if va(x)])
+    from PySide6.QtWidgets import QLineEdit
+    e = widgets.check_address(QLineEdit())
+    e.setText("192.168.1.")
+    bad_flag = e.property("bad")
+    e.setText("192.168.1.5")
+    check("check_address flags while typing, clears once valid", bad_flag is True and e.property("bad") is False, (bad_flag, e.property("bad")))
+
+    from ptztracker.video_view import VideoView
+    from ptztracker.tracking import TrackSettings
+    v = VideoView(TrackSettings())
+    v.toast("Preset 2 recalled")
+    v.toast("Pan / tilt speed 9")
+    v.toast("Pan / tilt speed 10")
+    check("toasts stack; same kind replaces the old one", [t for t, _ in v._toasts] == ["Preset 2 recalled", "Pan / tilt speed 10"], v._toasts)
+    for i in range(5):
+        v.toast(f"Note {chr(65 + i)}")
+    check("at most three toasts at once, newest last", len(v._toasts) == 3 and v._toast[0] == "Note E", v._toasts)
+    v.resize(800, 450)
+    v.grab()  # paints the stack without error
+
+    from PySide6.QtWidgets import QListWidget
+    lst = QListWidget()
+    hint = widgets.EmptyHint(lst, "No songs yet")
+    lst.show()
+    shown_empty = hint.isVisible()
+    lst.addItem("Amazing Grace")
+    hidden_full = not hint.isVisible()
+    lst.clear()
+    check("empty-state hint shows on an empty list, hides with rows, returns when cleared", shown_empty and hidden_full and hint.isVisible())
+
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QIcon
+    names = list(widgets.ARROWS) + ["x", "home", "stop"]
+    drawn = [n for n in names if not widgets.line_icon(n).pixmap(QSize(18, 18)).isNull()]
+    check("every drawn icon paints, normal and disabled", drawn == names and not widgets.line_icon("up").pixmap(QSize(18, 18), QIcon.Disabled).isNull(), drawn)
+    check("dials have a screen-reader name", pan.accessibleName() == "Pan / tilt speed", pan.accessibleName())
+    check("tokens: tint keeps the colour and sets alpha", widgets.tint(widgets.INK, 90).alpha() == 90 and widgets.tint(widgets.INK, 90).name().upper() == widgets.INK)
 
     print("all passed" if ok else "SOME FAILED")
     return 0 if ok else 1

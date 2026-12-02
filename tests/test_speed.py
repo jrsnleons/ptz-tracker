@@ -200,9 +200,24 @@ def window_checks():
     check("choosing a layout loads its keys and shows it selected", w.binds.keys["home"][0] == int(Qt.Key_J) and w.layouts_combo.currentText() == "Ana")
     w._layout_delete()
     check("deleting a layout keeps the keys in use", "Ana" not in w.cfg["key_layouts"] and w.binds.keys["home"][0] == int(Qt.Key_J))
-    w._save_clicked()
+    w.open_settings()
+    w.settings_dialog.reject()  # closing Settings without Done still saves
     saved = appmod.load_config()
-    check("Save writes the speeds and keys without closing Settings", saved["pt_step"] == 12 and saved["zoom_speed"] == 0.77 and saved["keys"]["home"][0] == "J" and w.save_btn.text().startswith("Saved"))
+    check("closing Settings saves the speeds and keys", saved["pt_step"] == 12 and saved["zoom_speed"] == 0.77 and saved["keys"]["home"][0] == "J")
+    # a short window (125 % scaling on a 1080p screen) folds the rail tighter so it still doesn't scroll
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QScrollArea
+    sa = w.findChild(QScrollArea, "railScroll")
+    w.show()
+    for size in ((1440, 900), (1536, 780), (1440, 900)):  # compact only kicks in when roomy wouldn't fit (font sizes vary)
+        w.resize(*size)
+        for _ in range(6):
+            app.processEvents()
+        check(f"rail at {size[0]}x{size[1]} doesn't scroll", sa.verticalScrollBar().maximum() == 0, (w._rail_compact, sa.verticalScrollBar().maximum()))
+    check("back at 1440x900 the rail is roomy again", not w._rail_compact)
+    wheel = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, 120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+    check("the wheel reaches the speed dials (not handed to the rail's scroll area)", w.eventFilter(w.pan_slider, wheel) is False)
     w.worker.stop()
 
 
