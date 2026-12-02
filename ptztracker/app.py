@@ -103,6 +103,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.cam = ptzmod.PTZBase()
         self.held = {}  # manual direction keys/buttons currently held -> (pan, tilt)
         self.zoom_held = 0
+        self._key_zoom = False  # zoom_held was started by a key (not the remote), see _release_keys
+        self._key_focus = False  # a focus key is down
         self.store_mode = False
         self.binds = keys.Binds(self.cfg.get("keys"))
         if not isinstance(self.cfg.get("key_layouts"), dict):
@@ -1152,10 +1154,26 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.set_tracking(False)
         self.held.clear()
         self.zoom_held = 0
+        self._key_zoom = self._key_focus = False
         self._manual_reset()  # no ramp: the stop below is immediate
         self.worker.manual_active = False
         self.cam.stop()
         self.statusBar().showMessage("Camera stopped")
+
+    def _release_keys(self):
+        """Lets go of every move a keyboard key is holding (pan/tilt, zoom, focus). Called when the window loses
+        focus, because the key's release then never reaches us and the camera would keep moving."""
+        held = [k for k in self.held if k.startswith("key")]
+        for k in held:
+            self.held.pop(k, None)
+        if held:
+            self._start_manual()  # the next ramp tick sends the stop (release has no ease-out)
+        if self._key_zoom:
+            self._key_zoom = False
+            self.zoom_release()
+        if self._key_focus:
+            self._key_focus = False
+            self.cam.focus(0)
 
     # ---------------- settings sheet
     def _settings_dialog(self):
@@ -1722,6 +1740,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         self._rail_v.setContentsMargins(4, 8 if compact else 16, 16, 8 if compact else 16)
 
     def eventFilter(self, obj, e):
+        if obj is self and e.type() == QEvent.WindowDeactivate:
+            self._release_keys()  # Alt-Tab, a dialog, Settings: the key-ups won't reach us
         if obj is self._rail_vp and e.type() == QEvent.Resize:
             QTimer.singleShot(0, self._fit_rail)  # restyling inside a resize (e.g. mid-paint during grab()) crashes Qt
         if e.type() == QEvent.Wheel and isinstance(obj, (QAbstractSlider, QComboBox, QAbstractSpinBox)) and not isinstance(obj, (QScrollBar, Dial)):
@@ -1733,6 +1753,21 @@ class MainWindow(UpdateMixin, QMainWindow):
             if area is not None:
                 QApplication.sendEvent(area.viewport(), e)
             return True
+        if e.type() == QEvent.KeyRelease and not e.isAutoRepeat():
+            # a key-up for something a key is holding is never dropped, even if focus moved into a text field meanwhile
+            if f"key{e.key()}" in self.held:
+                self.manual_release(f"key{e.key()}")
+                return False
+            if self._key_zoom or self._key_focus:
+                act, _ = self.binds.resolve(e.key(), False)
+                if self._key_zoom and act in ("zoom_in", "zoom_out"):
+                    self._key_zoom = False
+                    self.zoom_release()
+                    return False
+                if self._key_focus and act in ("focus_near", "focus_far"):
+                    self._key_focus = False
+                    self.cam.focus(0)
+                    return False
         if e.type() not in (QEvent.KeyPress, QEvent.KeyRelease) or not self.isActiveWindow():
             return False
         if isinstance(QApplication.focusWidget(), (QLineEdit, QSpinBox, QComboBox)):
@@ -1753,8 +1788,13 @@ class MainWindow(UpdateMixin, QMainWindow):
             else:
                 self.manual_release(f"key{k}")
         elif action in ("zoom_in", "zoom_out"):
-            self.zoom_press(1 if action == "zoom_in" else -1) if press else self.zoom_release()
+            self._key_zoom = press
+            if press:
+                self.zoom_press(1 if action == "zoom_in" else -1)
+            else:
+                self.zoom_release()
         elif action in ("focus_near", "focus_far"):
+            self._key_focus = press
             self.cam.focus((-0.5 if action == "focus_near" else 0.5) if press else 0)
         elif not press:
             return False

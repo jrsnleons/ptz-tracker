@@ -218,6 +218,30 @@ def window_checks():
     check("back at 1440x900 the rail is roomy again", not w._rail_compact)
     wheel = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, 120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
     check("the wheel reaches the speed dials (not handed to the rail's scroll area)", w.eventFilter(w.pan_slider, wheel) is False)
+    # a held key must not keep the camera moving after the window loses focus
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QKeyEvent
+    if QApplication.focusWidget():
+        QApplication.focusWidget().clearFocus()  # earlier checks leave a combo box focused, and keys are ignored then
+    w.isActiveWindow = lambda: True
+    w.eventFilter(None, QKeyEvent(QEvent.KeyPress, int(Qt.Key_D), Qt.NoModifier))
+    pump(0.3)
+    check("holding D pans right", w.cam.pt[0] > 0 and "key%d" % int(Qt.Key_D) in w.held, (w.cam.pt, w.held))
+    w.eventFilter(w, QEvent(QEvent.WindowDeactivate))
+    pump(0.6)
+    check("losing focus lets go of held keys and stops the pan", not any(k.startswith("key") for k in w.held) and w.cam.pt == (0.0, 0.0), (w.held, w.cam.pt))
+    w.eventFilter(None, QKeyEvent(QEvent.KeyPress, int(Qt.Key_E), Qt.NoModifier))
+    check("holding E zooms in", w.zoom_held == 1 and w.cam.z > 0, (w.zoom_held, w.cam.z))
+    w.eventFilter(w, QEvent(QEvent.WindowDeactivate))
+    check("losing focus stops a key zoom", w.zoom_held == 0 and w.cam.z == 0, (w.zoom_held, w.cam.z))
+    w.manual_press("remote:abc", 1, 0)
+    w.eventFilter(w, QEvent(QEvent.WindowDeactivate))
+    check("a phone-remote hold is left to the remote's own watchdog", "remote:abc" in w.held, w.held)
+    w.manual_release("remote:abc")
+    w.isActiveWindow = lambda: False
+    w.manual_press("key%d" % int(Qt.Key_A), -1, 0)
+    w.eventFilter(None, QKeyEvent(QEvent.KeyRelease, int(Qt.Key_A), Qt.NoModifier))
+    check("a key-up for a held key is handled even when the window isn't active", "key%d" % int(Qt.Key_A) not in w.held, w.held)
     w.worker.stop()
 
 
