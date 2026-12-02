@@ -9,7 +9,7 @@ PTZ Tracker: a PySide6 desktop app (Mac + Windows) that follows a speaker's head
 Python 3.12. Mac venv is `.venv` (created by `./run.sh` with `uv`); Windows uses `.venv-win` (see `packaging/build_win.ps1`). Windows deps: `requirements-windows.txt` (`onnxruntime-directml` instead of `onnxruntime`, plus PyInstaller).
 
 - Run from source: `./run.sh` (Mac) or `python -m ptztracker`
-- Tests are plain scripts, not pytest. Run one from the repo root: `python -m tests.test_keys` (likewise `test_speed`, `test_presets`, `test_picture`, `test_updater`, `test_homing`, `test_worker`, `test_remote`). Each prints PASS/FAIL lines and ends with `all passed` or `SOME FAILED`. Set `QT_QPA_PLATFORM=offscreen` on a headless machine. Known: `test_updater`'s "mac bundle from the executable path" check fails on Windows.
+- Tests are plain scripts, not pytest. Run all of them: `python -m tests.run_all` (or name some: `python -m tests.run_all test_keys test_speed`); run one directly with `python -m tests.test_keys`. Each script prints PASS/FAIL lines and ends with `all passed`. The runner sets `QT_QPA_PLATFORM=offscreen` and UTF-8 output. CI runs it on every push (`.github/workflows/tests.yml`). `camera_stage_test.py` and `canon_probe.py` need the real camera and are not part of the run.
 - `python -m tests.camera_stage_test` drives the **real camera** on the church network (moves it, overwrites preset 10). Do not run it casually.
 - Smoke test a built app: `"PTZ Tracker.exe" --selftest result.txt` → last line `OK` (`ptztracker/selftest.py`; CI runs it).
 - Build Windows: `powershell -ExecutionPolicy Bypass -File packaging\build_win.ps1` → `dist\PTZ Tracker\`, zip, and installer if Inno Setup is installed.
