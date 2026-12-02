@@ -4,7 +4,8 @@ Cues come from ProPresenter (slide group changes, per-song plans made in the pla
 worship audio (a big change in the sound = new part, a quiet stretch = instrumental). Pure logic, no Qt: the app
 feeds cues and calls tick(); tick returns ("cut", input) / ("preset", n) / ("glide", n: slow on-air recall) actions.
 
-A shot is "wide", "hold" (no switch) or a PTZ preset number.
+A shot is "wide", "hold" (no switch), a PTZ preset number, or a move "14>15/20": PTZ goes to preset 14 off air,
+is cut to, then glides on air to preset 15 over 20 s (audience pan, slow zoom out from a player).
 """
 import json
 import logging
@@ -46,11 +47,33 @@ def part_type(group_name):
     return "other"
 
 
+def move(a, b, secs):
+    return f"{a}>{b}/{secs}"
+
+
+def parse_move(shot):
+    """"14>15/20" -> (14, 15, 20); anything else -> None."""
+    if not isinstance(shot, str) or ">" not in shot:
+        return None
+    try:
+        a, rest = shot.split(">")
+        b, secs = rest.split("/")
+        return int(a), int(b), int(secs)
+    except ValueError:
+        return None
+
+
+def is_ptz(shot):
+    return isinstance(shot, int) or parse_move(shot) is not None
+
+
 def shot_name(shot, preset_name=lambda n: ""):
     if shot == "wide":
         return "Wide"
     if shot in (None, "hold"):
         return "Hold"
+    if mv := parse_move(shot):
+        return f"{shot_name(mv[0], preset_name)} → {mv[1]}" + (f" {preset_name(mv[1])}" if preset_name(mv[1]) else "") + f" ({mv[2]} s)"
     name = preset_name(shot)
     return f"PTZ {shot}" + (f" {name}" if name else "")
 
@@ -60,7 +83,7 @@ def tally(director):
     has not switched yet, so the PTZ may be on air), or None (no director, or the wide camera is on program)."""
     if director is None:
         return None
-    if isinstance(director.on_air, int):
+    if is_ptz(director.on_air):
         return "live"
     return "maybe" if director.on_air is None else None
 
@@ -127,9 +150,10 @@ def plan_sequence(parts, plan, defaults, preset_name=lambda n: ""):
         if shot is None or shot == on_air:
             continue
         where = f"{flat[i][1]} (slide {i + 1})"
-        if isinstance(shot, int):
-            if not preset_name(shot):
-                warnings.append(f"{where}: preset {shot} has no name; check it is stored on the camera")
+        mv = parse_move(shot)
+        for n in mv[:2] if mv else [shot] if isinstance(shot, int) else []:
+            if not preset_name(n):
+                warnings.append(f"{where}: preset {n} has no name; check it is stored on the camera")
         seq.append((i, flat[i][1], shot))
         on_air = shot
     return seq, warnings
@@ -181,21 +205,27 @@ class Director:
         gap_ok = now - self.last_switch >= MIN_GAP
         if want == "wide":
             return [self._cut("wide", now)] if gap_ok else acts
-        if isinstance(self.on_air, int):  # PTZ on program and the next shot is PTZ too: pan there slowly, on air
+        mv = parse_move(want)
+        start = mv[0] if mv else want
+        if is_ptz(self.on_air) and not mv:  # PTZ on program and the next shot is PTZ too: pan there slowly, on air
             if not gap_ok:
                 return acts
             self._recall(want, now)
             self.on_air, self.last_switch, self.want, self.glide_secs = want, now, None, self.want_secs
             return [("glide", want)]
-        if self.on_air != "wide":  # unknown program (may be the PTZ mid-move): go wide first
+        if self.on_air != "wide":  # unknown program, or PTZ on air before a move: go wide first so the move starts clean
             return [self._cut("wide", now)] if gap_ok else acts
-        if self.ptz_at != want:
+        if self.ptz_at != start:
             if now - self.last_switch >= MIX_TIME:  # not while the dissolve to wide still shows the PTZ
-                acts.append(self._recall(want, now))
+                acts.append(self._recall(start, now))
             return acts
         waited = now - self.moved_at
         if gap_ok and waited >= MOVE_START and (settled if settled is not None else waited >= NO_POLLER_SETTLE):
             acts.append(self._cut(want, now))
+            if mv:  # on air at the start preset: glide to the end preset
+                self._recall(mv[1], now)
+                self.glide_secs = mv[2]
+                acts.append(("glide", mv[1]))
         return acts
 
     def _cut(self, shot, now):

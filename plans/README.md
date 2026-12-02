@@ -15,9 +15,9 @@ a grep against the live file, not a git diff.
 
 | Plan | Title | Priority | Effort | Depends on | Status |
 |------|-------|----------|--------|------------|--------|
-| 001  | On-air tally on the video | P1 | S | — | TODO |
-| 002  | Hint text passes AA contrast | P1 | S | — | TODO |
-| 003  | Selection colour passes AA contrast | P1 | S | 002 | TODO |
+| 001  | On-air tally on the video | P1 | S | — | DONE (branch advisor/001-on-air-tally, eea8e77, not merged) |
+| 002  | Hint text passes AA contrast | P1 | S | — | DONE (branch advisor/002-hint-text-contrast, 9217182, not merged) |
+| 003  | Selection colour passes AA contrast | P1 | S | 002 | DONE (branch advisor/003-selection-contrast, a254d63, includes 002, not merged) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 

@@ -109,6 +109,27 @@ def state_machine():
     d.tick(2.0)
     check("no position readings: wait by time", d.tick(4.5) == [] and d.tick(5.1) == [("cut", 3)])
 
+    check("move parsed", director.parse_move(director.move(14, 15, 20)) == (14, 15, 20))
+    check("not a move", director.parse_move("wide") is None and director.parse_move(3) is None and director.parse_move("a>b/c") is None)
+    check("move name", director.shot_name("14>15/20", lambda n: {14: "Left"}.get(n, "")) == "PTZ 14 Left → 15 (20 s)",
+          director.shot_name("14>15/20", lambda n: {14: "Left"}.get(n, "")))
+    d = Director(2, 3, DEFAULTS)
+    d.on_air, d.last_switch = "wide", -10.0
+    d.cue("14>15/20", 0.0)
+    check("move: start preset off air", d.tick(0.0) == [("preset", 14)])
+    a = d.tick(1.5, settled=True)
+    check("move: cut, then glide to the end", a == [("cut", 3), ("glide", 15)] and d.glide_secs == 20, a)
+    check("move: on air is the move, tally live", d.on_air == "14>15/20" and director.tally(d) == "live")
+    check("move: nothing more", [x for t in np.arange(1.6, 30, 0.5) for x in d.tick(t, settled=True)] == [])
+    d.cue("6>7/15", 40.0)
+    check("move while PTZ on air: wide first", d.tick(40.0) == [("cut", 2)])
+    check("then start preset", d.tick(41.6) == [("preset", 6)])
+    check("then cut + glide", d.tick(44.1, settled=True) == [("cut", 3), ("glide", 7)])
+    d.cue(1, 60.0, secs=5)
+    check("preset after a move glides", d.tick(60.0) == [("glide", 1)] and d.glide_secs == 5)
+    _, warn = director.plan_sequence(SONG, {"parts": {"Chorus": "14>15/20"}}, DEFAULTS, lambda n: "" if n == 15 else "x")
+    check("move end preset with no name warned", any("preset 15 has no name" in w for w in warn), warn)
+
     d = Director(2, 3, DEFAULTS)
     d.cue(None, 0.0)  # ProPresenter slide change with no switch
     d.audio_cue("change", 5.0)
