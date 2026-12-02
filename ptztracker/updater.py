@@ -127,6 +127,22 @@ def download(url, dest, progress=None, timeout=20):
     return dest
 
 
+def download_verified(url, dest, expected_sha256, progress=None, timeout=20):
+    """Downloads to dest and checks its SHA-256. On any failure (network, partial file, wrong or missing hash) the
+    file is deleted and the error raised, so nothing unverified is ever left behind to be opened."""
+    try:
+        download(url, dest, progress, timeout)
+        if not verify_sha256(dest, expected_sha256):
+            raise RuntimeError("the download did not match its checksum")
+    except Exception:
+        try:
+            os.remove(dest)
+        except OSError:
+            pass
+        raise
+    return dest
+
+
 def mac_bundle(executable=None):
     """.../PTZ Tracker.app from .../PTZ Tracker.app/Contents/MacOS/PTZ Tracker, or None."""
     p = os.path.abspath(executable or sys.executable)

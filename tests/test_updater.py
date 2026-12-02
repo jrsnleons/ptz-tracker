@@ -2,10 +2,13 @@
 
     .venv/bin/python -m tests.test_updater
 """
+import functools
+import http.server
 import json
 import os
 import sys
 import tempfile
+import threading
 
 from ptztracker import updater
 from ptztracker.version import __version__
@@ -74,9 +77,44 @@ def main():
     check("no bundle when run from source", updater.mac_bundle("/usr/local/bin/python3") is None)
     check("from source the app does not self-update", not updater.can_self_update())
     check("mac helper waits for the pid and clears quarantine", "kill -0" in updater.MAC_HELPER and "com.apple.quarantine" in updater.MAC_HELPER and "open" in updater.MAC_HELPER)
+    download_checks()
     release_files()
     print("all passed" if ok else "SOME FAILED")
     sys.exit(0 if ok else 1)
+
+
+def download_checks():
+    """download_verified keeps a good file and deletes anything that didn't verify."""
+    served = tempfile.mkdtemp()
+    with open(os.path.join(served, "x.bin"), "wb") as fh:
+        fh.write(b"hello")
+    good = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"  # sha256 of b"hello"
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *args):  # no request lines on stderr
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=served))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    dest = os.path.join(tempfile.mkdtemp(), "x.bin")  # a different folder from the served one
+
+    def raises(url, sha):
+        if os.path.exists(dest):
+            os.remove(dest)
+        try:
+            updater.download_verified(url, dest, sha)
+        except Exception:
+            return True
+        return False
+
+    got = updater.download_verified(base + "/x.bin", dest, good)
+    with open(dest, "rb") as fh:
+        check("download_verified keeps a file that verifies", got == dest and fh.read() == b"hello")
+    check("wrong hash raises and deletes the file", raises(base + "/x.bin", "0" * 64) and not os.path.exists(dest))
+    check("empty hash raises and deletes the file", raises(base + "/x.bin", "") and not os.path.exists(dest))
+    check("a 404 raises and leaves no file", raises(base + "/missing.bin", good) and not os.path.exists(dest))
+    srv.shutdown()
 
 
 def release_files():
