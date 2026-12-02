@@ -13,9 +13,9 @@ Plans 005–010 were reviewed cold by fresh-context agents on 2026-12-02 and tig
 | 001  | On-air tally on the video | P1 | S | — | DONE (merged into auto-director) |
 | 002  | Hint text passes AA contrast | P1 | S | — | DONE (merged into auto-director) |
 | 003  | Selection colour passes AA contrast | P1 | S | 002 | DONE (merged; colours since replaced by plan 004's warm tokens) |
-| 004  | UI overhaul: from "AI slop" to a booth instrument | P1 | L | — | DONE in working tree, uncommitted (phases 1–6 + re-audit P2/P3) |
-| 005  | One command runs every test, and CI runs it | P1 | S | — | DONE: approved 2026-12-02. Branch `exec/005-test-baseline-and-ci` (worktree `..\ptz-exec-005`, 5 commits bf85747..7f8c403 on adc42fe), not merged. `run_all` → ALL 14 PASSED. CI workflow not run yet. |
-| 006  | Held camera keys stop when the window loses focus | P1 | S | 005 (runner; optional) | TODO |
+| 004  | UI overhaul: from "AI slop" to a booth instrument | P1 | L | — | DONE: committed as 01c9f57 (phases 1–6 + re-audit P2/P3) |
+| 005  | One command runs every test, and CI runs it | P1 | S | — | DONE: approved and merged into auto-director 2026-12-02 (commits bf85747..7f8c403). `run_all` → ALL 14 PASSED. CI workflow not run on GitHub yet. |
+| 006  | Held camera keys stop when the window loses focus | P1 | S | 005 (runner; optional) | DONE: approved and merged into auto-director 2026-12-02 (commit 894d56f). `run_all` → ALL 14 PASSED. |
 | 007  | An update that fails its checksum is never opened | P1 | S | — | TODO |
 | 008  | Removing one phone/tablet actually unpairs it | P1 | S | — | TODO |
 | 009  | Camera Home stops tracking first | P2 | S | — | TODO |
