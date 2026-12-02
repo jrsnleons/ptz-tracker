@@ -24,7 +24,7 @@ from . import anim, keys, platform_paths
 log = logging.getLogger("ptztracker")
 
 
-INK, INK2, INK3 = "#F2F3F5", "#A9ADB3", "#7D8187"
+INK, INK2, INK3 = "#F2F3F5", "#A9ADB3", "#8E9298"
 GROUND, PANEL, RAISED, LINE = "#0E0F10", "#161719", "#26282C", "#2E3034"
 TILE = "#1C1D20"  # the rounded cards the rail is made of
 GREEN, ON_GREEN = "#C6F432", "#1E2A00"  # the one live accent (lime) and the text on it

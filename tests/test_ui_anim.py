@@ -22,6 +22,15 @@ def check(name, cond, detail=""):
     print(("PASS" if cond else "FAIL") + f"  {name}" + (f" ({detail})" if detail and not cond else ""))
 
 
+def contrast(a, b):
+    def lum(h):
+        c = [int(h.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+        c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
 def main():
     app = QApplication.instance() or QApplication(sys.argv)
 
@@ -77,6 +86,9 @@ def main():
         finally:
             config.CONFIG_PATH = saved
     check("old config gets the new keys", cfg["reduce_motion"] is False and cfg["picture_open"] is False and cfg["auto_pick"] is False)
+
+    worst = min(contrast(widgets.INK3, bg) for bg in (widgets.TILE, widgets.RAISED, widgets.PANEL, widgets.GROUND))
+    check("hint text (INK3) is at least 4.5:1 on every surface", worst >= 4.5, round(worst, 2))
 
     print("all passed" if ok else "SOME FAILED")
     return 0 if ok else 1
