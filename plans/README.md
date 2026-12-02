@@ -16,7 +16,7 @@ Plans 005–010 were reviewed cold by fresh-context agents on 2026-12-02 and tig
 | 004  | UI overhaul: from "AI slop" to a booth instrument | P1 | L | — | DONE: committed as 01c9f57 (phases 1–6 + re-audit P2/P3) |
 | 005  | One command runs every test, and CI runs it | P1 | S | — | DONE: approved and merged into auto-director 2026-12-02 (commits bf85747..7f8c403). `run_all` → ALL 14 PASSED. CI workflow not run on GitHub yet. |
 | 006  | Held camera keys stop when the window loses focus | P1 | S | 005 (runner; optional) | DONE: approved and merged into auto-director 2026-12-02 (commit 894d56f). `run_all` → ALL 14 PASSED. |
-| 007  | An update that fails its checksum is never opened | P1 | S | — | TODO |
+| 007  | An update that fails its checksum is never opened | P1 | S | — | DONE: approved and merged into auto-director 2026-12-02 (commit e54e7ca). `run_all` → ALL 14 PASSED. |
 | 008  | Removing one phone/tablet actually unpairs it | P1 | S | — | TODO |
 | 009  | Camera Home stops tracking first | P2 | S | — | TODO |
 | 010  | README manual, PRODUCT.md and CLAUDE.md match the app | P2 | S | 004 committed | TODO |
