@@ -41,9 +41,21 @@ DEFAULT_CONFIG = {
     "update_auto": True,
     "update_skip": "",
     "auto_pick": True,
+    "reduce_motion": False,  # Settings > About: animations off
+    "picture_open": False,  # rail tiles folded open (Picture, Stage)
+    "stage_open": False,
     "tracking": asdict(TrackSettings()),
     "stage": asdict(StageSettings()),
     "remote": {},  # phone/tablet remote control; remote_ui.DEFAULTS fills it in
+    "director": {
+        "wide_input": 2,  # GoStream input of the fixed wide camera
+        "ptz_input": 3,  # GoStream input of this PTZ
+        "shots": {},  # part type -> "wide" / preset number; director.DEFAULT_SHOTS fills the rest
+        "audio_device": "",  # sound input name for the audio backup; blank = system default
+        "propresenter": "",  # "host:port" of ProPresenter's network API; blank = audio only
+        "glide_secs": 5,  # PTZ -> PTZ on air: seconds the camera takes to reach the next preset
+    },
+    "director_plans": {},  # ProPresenter presentation uuid -> {"name", "parts": {group: shot}, "slides": {index: shot}}
 }
 
 
@@ -55,10 +67,12 @@ def load_config():
         tracking = {**cfg["tracking"], **saved.pop("tracking", {})}
         stage = {**cfg["stage"], **saved.pop("stage", {})}
         remote = saved.pop("remote", {})
+        director = {**cfg["director"], **saved.pop("director", {})}
         cfg.update(saved)
         cfg["tracking"] = tracking
         cfg["stage"] = stage
         cfg["remote"] = remote if isinstance(remote, dict) else {}
+        cfg["director"] = director
     except FileNotFoundError:
         pass
     except (OSError, ValueError, TypeError, AttributeError):

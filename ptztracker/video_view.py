@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (
 
 from .stage import angle_to_pixel, pixel_to_angle
 from .tracking import TrackSettings
-from .widgets import AMBER, GREEN, INK, INK3, UI_FONT
+from . import anim
+from .widgets import AMBER, GREEN, INK, INK3, MONO_FONT, ON_GREEN, RED, UI_FONT
 
 log = logging.getLogger("ptztracker")
 
@@ -42,52 +43,170 @@ class VideoView(QWidget):
         self._joy_at = None  # widget position the drag has reached (for the arrow)
         self.drive = True  # dragging on the video moves the camera
         self._wheel_timer = QTimer(self, singleShot=True, interval=250, timeout=lambda: self.wheel_zoom.emit(0))
-        self.tracking = False  # green frame round the video while tracking
+        self.tracking = False  # lime frame round the video while tracking
+        self.tally = None  # "live" / "maybe" / None, set by MainWindow from the auto director
+        self._track_at = 0.0  # when tracking last turned on or off (frame fade, clock)
         self.placeholder = ""  # text shown when there is no video
         self._toast = ("", 0.0)  # (text, time it was shown)
-        self._toast_timer = QTimer(self, interval=40, timeout=self._toast_tick)
+        self._box = None  # target box eased toward the detector's, so the bracket glides
+        self._ripples = []  # (widget point, time) of clicks on the video
+        self._frame_at = 0.0
+        # Overlay animations read the clock in paintEvent and ride on the frame repaints. This timer only paints while
+        # something animates and no frames arrive (no video, paused), so it never adds paints to live video.
+        self._anim_timer = QTimer(self, interval=33, timeout=self._anim_tick)
         self.setMinimumSize(640, 360)
         self.setCursor(Qt.CrossCursor)
 
     TOAST_SECONDS, TOAST_FADE = 1.2, 0.3
 
+    RIPPLE = 0.45  # seconds
+
     def toast(self, text):
-        """A short message over the video that fades out (e.g. 'Speed 2 · Slow')."""
+        """A short pill over the video that rises and fades in, then fades out (e.g. 'Speed 2 · Slow')."""
         self._toast = (text, time.monotonic())
-        self._toast_timer.start()
+        self._kick()
+
+    def set_tracking(self, on):
+        if on != self.tracking:
+            self.tracking = on
+            self._track_at = time.monotonic()
+            self._kick()
+
+    def _kick(self):
         self.update()
+        if not self._anim_timer.isActive():
+            self._anim_timer.start()
+
+    def _animating(self, now):
+        return bool(
+            (self._toast[0] and now - self._toast[1] < self.TOAST_SECONDS)
+            or now - self._track_at < anim.BASE / 1000
+            or any(now - t < self.RIPPLE for _, t in self._ripples)
+        )
+
+    def _anim_tick(self):
+        now = time.monotonic()
+        if not self._animating(now):
+            self._anim_timer.stop()
+            self._ripples = []
+            if self._toast[0]:
+                self._toast = ("", 0.0)
+            self.update()  # final state
+        elif now - self._frame_at > 0.1:  # no live frames to ride on
+            self.update()
 
     def _toast_alpha(self):
         text, t0 = self._toast
         if not text:
             return 0.0
-        return min(1.0, max(0.0, (self.TOAST_SECONDS - (time.monotonic() - t0)) / self.TOAST_FADE))
-
-    def _toast_tick(self):
-        if self._toast_alpha() <= 0:
-            self._toast = ("", 0.0)
-            self._toast_timer.stop()
-        self.update()
+        age = time.monotonic() - t0
+        if age >= self.TOAST_SECONDS:
+            return 0.0
+        fade_in = 1.0 if anim.off() else min(1.0, age / 0.15)
+        return min(fade_in, (self.TOAST_SECONDS - age) / self.TOAST_FADE)
 
     def _paint_toast(self, p):
         a = self._toast_alpha()
         if a <= 0:
             return
-        p.setFont(QFont(UI_FONT, 18, QFont.Bold))
-        tr = p.fontMetrics().boundingRect(self._toast[0]).adjusted(-22, -12, 22, 12)
-        tr.moveCenter(QPointF(self.width() / 2, self.height() / 2).toPoint())
+        age = time.monotonic() - self._toast[1]
+        rise = 0.0 if anim.off() else 10 * (1 - anim.ease(age / 0.2))
+        f = QFont(UI_FONT)
+        f.setPixelSize(15)
+        f.setWeight(QFont.Weight.DemiBold)
+        p.setFont(f)
+        tr = p.fontMetrics().boundingRect(self._toast[0]).adjusted(-18, -10, 18, 10)
+        tr.moveCenter(QPointF(self.width() / 2, self.height() - 110 + rise).toPoint())
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, int(190 * a)))
-        p.drawRoundedRect(QRectF(tr), 12, 12)
-        p.setPen(QColor(255, 255, 255, int(255 * a)))
+        p.setBrush(QColor(20, 21, 23, int(225 * a)))
+        p.drawRoundedRect(QRectF(tr), tr.height() / 2, tr.height() / 2)
+        p.setPen(QColor(242, 243, 245, int(255 * a)))
         p.drawText(tr, Qt.AlignCenter, self._toast[0])
         p.setBrush(Qt.NoBrush)
+
+    def _paint_ripples(self, p):
+        now = time.monotonic()
+        for pt, t0 in self._ripples:
+            k = (now - t0) / self.RIPPLE
+            if 0 <= k < 1:
+                c = QColor(GREEN)
+                c.setAlpha(int(230 * (1 - k)))
+                p.setPen(QPen(c, 2))
+                p.setBrush(Qt.NoBrush)
+                rad = 6 + 28 * anim.ease(k)
+                p.drawEllipse(pt, rad, rad)
+
+    def _paint_bracket(self, p, br, color):
+        """Camera-style corner brackets round the followed head, with a small centre cross."""
+        n = max(8.0, min(br.width(), br.height()) * 0.28)
+        p.setPen(QPen(color, 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        corners = ((br.left(), br.top(), 1, 1), (br.right(), br.top(), -1, 1), (br.left(), br.bottom(), 1, -1), (br.right(), br.bottom(), -1, -1))
+        for x, y, dx, dy in corners:
+            p.drawPolyline([QPointF(x, y + dy * n), QPointF(x, y), QPointF(x + dx * n, y)])
+        c = br.center()
+        p.setPen(QPen(color, 1.5))
+        p.drawLine(QPointF(c.x() - 5, c.y()), QPointF(c.x() + 5, c.y()))
+        p.drawLine(QPointF(c.x(), c.y() - 5), QPointF(c.x(), c.y() + 5))
+
+    def _paint_status(self, p, r):
+        """Top left: the tally badge (ON AIR / PROGRAM ?) when the director runs, then while tracking
+        '● TRACKING 00:12:48' in lime; the dot breathes, timed off the frame repaints."""
+        y = r.y() + 12
+        if self.tally:
+            live = self.tally == "live"
+            tf = QFont(UI_FONT)
+            tf.setPixelSize(13)
+            tf.setWeight(QFont.Weight.Bold)
+            p.setFont(tf)
+            text = "ON AIR" if live else "PROGRAM ?"
+            bg = QRectF(r.x() + 14, y, p.fontMetrics().horizontalAdvance(text) + 24, 24)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(RED) if live else QColor(14, 15, 16, 200))
+            p.drawRoundedRect(bg, 11, 11)
+            p.setPen(QColor(255, 255, 255) if live else QColor(AMBER))
+            p.drawText(bg, Qt.AlignCenter, text)
+            y += 30
+        if not self.tracking:
+            return
+        now = time.monotonic()
+        secs = int(now - self._track_at)
+        f = QFont(UI_FONT)
+        f.setPixelSize(12)
+        f.setWeight(QFont.Weight.Bold)
+        mf = QFont(MONO_FONT)
+        mf.setPixelSize(12)
+        clock = f"{secs // 3600:02d}:{secs // 60 % 60:02d}:{secs % 60:02d}"
+        p.setFont(mf)
+        cw = p.fontMetrics().horizontalAdvance(clock)
+        p.setFont(f)
+        tw = p.fontMetrics().horizontalAdvance("TRACKING")
+        x = r.x() + 14
+        bg = QRectF(x, y, 30 + tw + 10 + cw + 12, 24)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(14, 15, 16, 200))
+        p.drawRoundedRect(bg, 12, 12)
+        dot = QColor(GREEN)
+        dot.setAlpha(255 if anim.off() else int(150 + 105 * (0.5 + 0.5 * math.cos(now * math.pi))))
+        p.setBrush(dot)
+        p.drawEllipse(QPointF(x + 14, y + 12), 4, 4)
+        p.setPen(QColor(GREEN))
+        p.drawText(QRectF(x + 24, y, tw + 4, 24), Qt.AlignVCenter | Qt.AlignLeft, "TRACKING")
+        p.setFont(mf)
+        p.setPen(QColor(INK))
+        p.drawText(QRectF(x + 24 + tw + 10, y, cw + 4, 24), Qt.AlignVCenter | Qt.AlignLeft, clock)
 
     def show_data(self, data):
         self.data = data
         f = data["frame"]
         h, w = f.shape[:2]
         self.image = QImage(f.data, w, h, f.strides[0], QImage.Format_BGR888).copy()
+        self._frame_at = time.monotonic()
+        box = data.get("box")
+        if box is None or self._box is None or anim.off():
+            self._box = None if box is None else list(box)
+        else:  # glide: close half the gap each frame
+            self._box = [a + (b - a) * 0.5 for a, b in zip(self._box, box)]
         self.update()
 
     def _rect(self):
@@ -253,6 +372,9 @@ class VideoView(QWidget):
                 self.drag_end.emit()
                 self.update()
             else:
+                now = time.monotonic()
+                self._ripples = [r for r in self._ripples if now - r[1] < self.RIPPLE] + [(e.position(), now)]
+                self._kick()
                 self.clicked.emit(*self._to_frame(e))
             return
         if self._drag is None:
@@ -270,7 +392,7 @@ class VideoView(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#050506"))
-        p.drawRoundedRect(QRectF(self.rect()), 8, 8)
+        p.drawRoundedRect(QRectF(self.rect()), 16, 16)
         p.setBrush(Qt.NoBrush)
         if self.image is None:
             p.setPen(QColor(INK3))
@@ -334,20 +456,24 @@ class VideoView(QWidget):
 
         if d["box"] is not None:
             color = QColor(AMBER) if d["lost"] else QColor(GREEN)
-            br = box_rect(d["box"])
-            p.setPen(QPen(color, 3))
-            p.drawRect(br)
+            br = box_rect(self._box or d["box"])
+            line = QColor(color)
+            line.setAlpha(110)
+            p.setPen(QPen(line, 1, Qt.DotLine))
             p.drawLine(br.center(), QPointF(tx, ty))
-            p.setFont(QFont(UI_FONT, 11, QFont.Bold))
+            self._paint_bracket(p, br, color)
+            p.setFont(QFont(UI_FONT, 10, QFont.Bold))
             tag = "Lost" if d["lost"] else "Following"
-            tr = p.fontMetrics().boundingRect(tag).adjusted(-6, -3, 6, 3)
-            tr.moveBottomLeft(QPointF(br.left() - 1.5, br.top() - 3).toPoint())
+            tr = p.fontMetrics().boundingRect(tag).adjusted(-7, -3, 7, 3)
+            tr.moveBottomLeft(QPointF(br.left(), br.top() - 5).toPoint())
             p.setPen(Qt.NoPen)
             p.setBrush(color)
-            p.drawRoundedRect(QRectF(tr), 4, 4)
+            p.drawRoundedRect(QRectF(tr), tr.height() / 2, tr.height() / 2)
             p.setBrush(Qt.NoBrush)
-            p.setPen(QColor("#0B2717") if not d["lost"] else QColor("#2A1A00"))
+            p.setPen(QColor(ON_GREEN) if not d["lost"] else QColor("#2A1A00"))
             p.drawText(tr, Qt.AlignCenter, tag)
+
+        self._paint_status(p, r)
 
         # small chips, top right: what the detector sees and what is held still
         chips = [f"{len(d['dets'])} head{'s' if len(d['dets']) != 1 else ''}"]
@@ -358,10 +484,10 @@ class VideoView(QWidget):
         x = r.right() - 10
         for text in reversed(chips):
             cr = p.fontMetrics().boundingRect(text).adjusted(-8, -4, 8, 4)
-            cr.moveTopRight(QPointF(x, r.y() + 10).toPoint())
+            cr.moveTopRight(QPointF(x, r.y() + 12).toPoint())
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(0, 0, 0, 160))
-            p.drawRoundedRect(QRectF(cr), 4, 4)
+            p.setBrush(QColor(14, 15, 16, 200))
+            p.drawRoundedRect(QRectF(cr), cr.height() / 2, cr.height() / 2)
             p.setPen(QColor(INK))
             p.drawText(cr, Qt.AlignCenter, text)
             x = cr.left() - 6
@@ -396,7 +522,18 @@ class VideoView(QWidget):
 
         if self._joy and self._joy_at is not None:
             self._paint_arrow(p, self._press, self._joy_at)
+        self._paint_ripples(p)
         self._paint_toast(p)
-        if self.tracking:
-            p.setPen(QPen(QColor(GREEN), 3))
-            p.drawRoundedRect(QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5), 8, 8)
+        k = 1.0 if anim.off() else anim.ease((time.monotonic() - self._track_at) / (anim.BASE / 1000))
+        a = k if self.tracking else 1 - k
+        if a > 0:
+            c = QColor(GREEN)
+            c.setAlpha(int(255 * a))
+            p.setPen(QPen(c, 3))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5), 16, 16)
+        if self.tally:
+            c = QColor(RED) if self.tally == "live" else QColor(AMBER)
+            p.setPen(QPen(c, 6 if self.tally == "live" else 3))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(3, 3, -3, -3), 16, 16)

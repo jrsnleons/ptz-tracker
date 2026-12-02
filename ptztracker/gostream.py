@@ -39,3 +39,9 @@ def auto(ip):
     """The AUTO button: preview goes to program. Runs off the UI thread so a missing switcher never freezes the app."""
     # shortcut: new TCP connection per press; keep one open if the switcher is slow to accept
     threading.Thread(target=_send, args=(ip, packet("autoTransition")), daemon=True).start()
+
+
+def cut_to(ip, input_number):
+    """Put input_number (1-based, as printed on the switcher) on preview, then AUTO it to program."""
+    data = packet("pvwIndex", [input_number - 1]) + packet("autoTransition")
+    threading.Thread(target=_send, args=(ip, data), daemon=True).start()

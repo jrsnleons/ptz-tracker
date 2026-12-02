@@ -1,6 +1,13 @@
-## PTZ Tracker 1.5.2
+## PTZ Tracker 1.5.3
 
 ### What's new
+- **Auto director.** Follows ProPresenter: each song part (verse, chorus, bridge…) gets a shot, and the app cuts the GoStream and moves the PTZ by itself. The worship audio is the backup cue. Turn it on with the *Auto director* switch or **F2**. A red tally on the video shows when the PTZ is on air.
+- **Planner** (top bar). Pick a shot for each part of each song, or for one lyric line. *Check plan* shows what will go on program. Parts you skip use the suggested shot for their type.
+- **Slow moves.** *New move* in a shot list makes a pan or a slow zoom-out from one preset to another over a set time (e.g. an audience pan 14 → 15). Fast and slow songs, and single parts, can set their own move time.
+- **Plan the day before.** At practice, *Save snapshot…* in the planner saves today's playlist to one file. *Open snapshot…* plans from it on another computer with no ProPresenter. *Export plans…* / *Import plans…* move the plans to the church PC.
+- **New look.** Dark side panel with tiles, a floating track bar, and easier-to-read hint text and selections.
+
+### In 1.5.2
 - **Camera control button.** *Camera control: On / Off* under the main video turns off click-to-aim, drag-to-move and scroll-zoom on the video. Off: a click picks the head to follow again.
 - **Manual pan / tilt stops on release**, and a stop the camera misses is sent again. Taps no longer keep moving or overshoot.
 - **Program monitor…** (top bar) opens a second NDI source in its own window, e.g. the program feed.

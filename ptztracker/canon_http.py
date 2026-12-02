@@ -344,11 +344,14 @@ class CanonAPI(PTZBase):
         self.c.send("pt", {"pan": "stop", "tilt": "stop"})
         self.c.send("zoom", {"zoom": "stop"})
 
-    def recall_preset(self, n, speed=None):
-        """speed: camera units (p.ptzspeed.min..max). None: the preset's saved speed."""
+    def recall_preset(self, n, speed=None, secs=None):
+        """speed: camera units (p.ptzspeed.min..max). secs: arrive in this time instead. Neither: the saved speed."""
         self._pt = self._zoom = None  # the preset move replaces any continuous move; the next one must go out
         q = {"p": n}
-        if speed is not None:
+        if secs is not None:
+            lo, hi = int(float(self.c.value("p.ptztime.min", 2000))), int(float(self.c.value("p.ptztime.max", 99000)))
+            q["p.ptztime"] = int(min(max(secs * 1000, lo), hi))
+        elif speed is not None:
             q["p.ptzspeed"] = int(speed)
         elif "on" in self.c.value("p.ptzspeed.saved.list", ""):
             q["p.ptzspeed.saved"] = "on"
