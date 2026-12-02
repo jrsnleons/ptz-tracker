@@ -55,6 +55,16 @@ def shot_name(shot, preset_name=lambda n: ""):
     return f"PTZ {shot}" + (f" {name}" if name else "")
 
 
+def tally(director):
+    """What the video's tally ring shows: "live" (this PTZ is on program), "maybe" (program unknown: the director
+    has not switched yet, so the PTZ may be on air), or None (no director, or the wide camera is on program)."""
+    if director is None:
+        return None
+    if isinstance(director.on_air, int):
+        return "live"
+    return "maybe" if director.on_air is None else None
+
+
 # ---------------------------------------------------------------- plans
 
 def flatten(parts):

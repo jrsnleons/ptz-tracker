@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 from .stage import angle_to_pixel, pixel_to_angle
 from .tracking import TrackSettings
 from . import anim
-from .widgets import AMBER, GREEN, INK, INK3, MONO_FONT, ON_GREEN, UI_FONT
+from .widgets import AMBER, GREEN, INK, INK3, MONO_FONT, ON_GREEN, RED, UI_FONT
 
 log = logging.getLogger("ptztracker")
 
@@ -44,6 +44,7 @@ class VideoView(QWidget):
         self.drive = True  # dragging on the video moves the camera
         self._wheel_timer = QTimer(self, singleShot=True, interval=250, timeout=lambda: self.wheel_zoom.emit(0))
         self.tracking = False  # lime frame round the video while tracking
+        self.tally = None  # "live" / "maybe" / None, set by MainWindow from the auto director
         self._track_at = 0.0  # when tracking last turned on or off (frame fade, clock)
         self.placeholder = ""  # text shown when there is no video
         self._toast = ("", 0.0)  # (text, time it was shown)
@@ -149,7 +150,23 @@ class VideoView(QWidget):
         p.drawLine(QPointF(c.x(), c.y() - 5), QPointF(c.x(), c.y() + 5))
 
     def _paint_status(self, p, r):
-        """Top left while tracking: '● TRACKING 00:12:48' in lime; the dot breathes, timed off the frame repaints."""
+        """Top left: the tally badge (ON AIR / PROGRAM ?) when the director runs, then while tracking
+        '● TRACKING 00:12:48' in lime; the dot breathes, timed off the frame repaints."""
+        y = r.y() + 12
+        if self.tally:
+            live = self.tally == "live"
+            tf = QFont(UI_FONT)
+            tf.setPixelSize(13)
+            tf.setWeight(QFont.Weight.Bold)
+            p.setFont(tf)
+            text = "ON AIR" if live else "PROGRAM ?"
+            bg = QRectF(r.x() + 14, y, p.fontMetrics().horizontalAdvance(text) + 24, 24)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(RED) if live else QColor(14, 15, 16, 200))
+            p.drawRoundedRect(bg, 11, 11)
+            p.setPen(QColor(255, 255, 255) if live else QColor(AMBER))
+            p.drawText(bg, Qt.AlignCenter, text)
+            y += 30
         if not self.tracking:
             return
         now = time.monotonic()
@@ -164,7 +181,7 @@ class VideoView(QWidget):
         cw = p.fontMetrics().horizontalAdvance(clock)
         p.setFont(f)
         tw = p.fontMetrics().horizontalAdvance("TRACKING")
-        x, y = r.x() + 14, r.y() + 12
+        x = r.x() + 14
         bg = QRectF(x, y, 30 + tw + 10 + cw + 12, 24)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(14, 15, 16, 200))
@@ -515,3 +532,8 @@ class VideoView(QWidget):
             p.setPen(QPen(c, 3))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5), 16, 16)
+        if self.tally:
+            c = QColor(RED) if self.tally == "live" else QColor(AMBER)
+            p.setPen(QPen(c, 6 if self.tally == "live" else 3))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(3, 3, -3, -3), 16, 16)

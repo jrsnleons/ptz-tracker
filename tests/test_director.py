@@ -223,12 +223,23 @@ def gostream_cut():
     check("cut_to: input 3 -> preview index 2, then AUTO", b"".join(got) == want)
 
 
+def tally_states():
+    check("no director: no tally", director.tally(None) is None)
+    d = Director()
+    check("before the first switch the PTZ may be on air", director.tally(d) == "maybe")
+    d.on_air = "wide"
+    check("wide camera on program: no tally", director.tally(d) is None)
+    d.on_air = 3
+    check("PTZ preset on program: live", director.tally(d) == "live")
+
+
 def main():
     parts_and_plans()
     state_machine()
     audio()
     propresenter()
     gostream_cut()
+    tally_states()
     print("all passed" if ok else "SOME FAILED")
     sys.exit(0 if ok else 1)
 

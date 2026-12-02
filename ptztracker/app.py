@@ -1781,6 +1781,8 @@ class MainWindow(UpdateMixin, QMainWindow):
     def _director_stop(self):
         self.dir_timer.stop()
         self.director = None
+        self.view.tally = None
+        self.view.update()
         if self.dir_watch:
             self.dir_watch.stop()
             self.dir_watch = None
@@ -1861,6 +1863,10 @@ class MainWindow(UpdateMixin, QMainWindow):
                 gostream.cut_to(self.cfg["gostream_ip"], n)
             else:
                 self.preset(n, store=False, slow=act == "glide")
+        t = director.tally(d)
+        if t != self.view.tally:
+            self.view.tally = t
+            self.view.update()
 
     # ---------------- lifecycle
     def _save(self):
