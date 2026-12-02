@@ -2,7 +2,7 @@
 
     python -m ptztracker.sim sim/2026-11-29 --media stream.mp4
 
-- Serves the snapshot (tools/pp_snapshot.py) as a fake ProPresenter on 127.0.0.1:<port>, so the app's Director
+- Serves the snapshot (ptztracker/pp_snapshot.py) as a fake ProPresenter on 127.0.0.1:<port>, so the app's Director
   planner can load the songs and make plans with no church network.
 - You play the operator: click a slide (or → / Space, ← back) while the recording plays.
 - The real director code decides shots from the plans in config.json (re-read on every slide, so planner edits apply
@@ -35,7 +35,7 @@ class Snapshot:
         self.version = read("version.json")
         self.active = read("playlist_active.json")
         self.playlist = read("playlist.json")
-        self.presentations = {p.stem: read(p) for p in (self.dir / "presentations").glob("*.json")}
+        self.presentations = {p.stem: read(f"presentations/{p.name}") for p in (self.dir / "presentations").glob("*.json")}
 
     def thumb(self, uuid, i):
         p = self.dir / "thumbs" / uuid / f"{i}.jpg"
@@ -172,7 +172,7 @@ class Engine:
         a = self.d.on_air
         if a is None:
             return "(nothing switched yet)"
-        if isinstance(a, int) and now < self.moving_until:
+        if director.is_ptz(a) and now < self.moving_until:
             return f"{self.name(a)}  · gliding {self.moving_until - now:.0f} s"
         return self.name(a)
 
@@ -399,7 +399,7 @@ def run(folder, media=None, port=49163):
 
 def main():
     ap = argparse.ArgumentParser(description="Rehearse the auto director with a ProPresenter snapshot and a recording.")
-    ap.add_argument("snapshot", help="folder made by tools/pp_snapshot.py")
+    ap.add_argument("snapshot", help="folder made by ptztracker/pp_snapshot.py")
     ap.add_argument("--media", help="the service recording (video or audio)")
     ap.add_argument("--port", type=int, default=49163, help="fake ProPresenter port (default 49163, like the real one)")
     a = ap.parse_args()

@@ -5,13 +5,20 @@ don't set use the suggested shot for their type. "Check plan" shows what the dir
 Everything here is saved to the config straight away.
 """
 import copy
+import datetime
+import json
 import threading
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtMultimedia import QMediaDevices
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
@@ -27,11 +34,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import director
+from . import director, pp_snapshot, sim
 from .config import save_config
 from .widgets import AMBER, label, section
 
 PRESETS = range(1, 21)
+
+
+def read_plans(path):
+    """(plans, shots) from an exported plans file; raises ValueError if it is not one."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    plans, shots = data.get("director_plans"), data.get("shots", {})
+    if not isinstance(plans, dict) or not all(isinstance(p, dict) for p in plans.values()) or not isinstance(shots, dict):
+        raise ValueError("no camera plans in this file")
+    return plans, {k: v for k, v in shots.items() if k in director.PART_TYPES}
 
 
 class PlannerWindow(QWidget):
@@ -46,6 +62,7 @@ class PlannerWindow(QWidget):
         self.song = None  # (uuid, name, parts)
         self.part_combos = {}  # group name -> [combo], so repeated choruses stay in step
         self.part_spins = {}  # group name -> [move time spin], likewise
+        self.fake = None  # sim.FakeProPresenter while a snapshot is open
         self.save_timer = QTimer(self, singleShot=True, interval=800, timeout=lambda: save_config(self.cfg))
         self.fetched.connect(self._fetched)
 
@@ -66,6 +83,19 @@ class PlannerWindow(QWidget):
         top.addWidget(load)
         top.addWidget(active)
         v.addLayout(top)
+        files = QHBoxLayout()
+        for text, tip, fn in (
+            ("Save snapshot…", "Practice day: save today's playlist from ProPresenter to one file, to plan elsewhere", self.save_snapshot),
+            ("Open snapshot…", "Plan from a saved snapshot, with no ProPresenter", self.open_snapshot),
+            ("Export plans…", "Save every song's plan to a file, for another computer", self.export_plans),
+            ("Import plans…", "Add plans from a file; songs in the file replace the same songs here", self.import_plans),
+        ):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            files.addWidget(b)
+        files.addStretch(1)
+        v.addLayout(files)
         v.addWidget(self.status)
 
         split = QSplitter(Qt.Horizontal)
@@ -161,6 +191,7 @@ class PlannerWindow(QWidget):
 
     def _addr_changed(self):
         if self.addr.text().strip() != self.dcfg["propresenter"]:
+            self._close_snapshot()  # typed an address: back to the real ProPresenter
             self._set("propresenter", self.addr.text().strip())
 
     def _default_changed(self, pt, shot):
@@ -169,6 +200,13 @@ class PlannerWindow(QWidget):
         if self.song:
             self.show_song(*self.song)
 
+    def _moves(self):
+        """Every move shot used in the plans or suggestions, so each combo can offer them again."""
+        found = set(self.dcfg["shots"].values())
+        for p in self.cfg["director_plans"].values():
+            found |= set(p.get("parts", {}).values()) | set(p.get("slides", {}).values())
+        return sorted(s for s in found if director.parse_move(s))
+
     def _shot_combo(self, first, current):
         c = QComboBox()
         if first:
@@ -176,11 +214,58 @@ class PlannerWindow(QWidget):
         c.addItem("Wide", "wide")
         for n in PRESETS:
             c.addItem(director.shot_name(n, self.preset_name), n)
+        for m in self._moves():
+            c.addItem(director.shot_name(m, self.preset_name), m)
         c.addItem("Hold (no switch)", "hold")
-        i = c.findData(current) if current is not None else 0
-        c.setCurrentIndex(max(0, i))
+        c.addItem("New move (pan / zoom out)…", "new")
+        self._select(c, current)
+        c.prev = c.currentIndex()
+        c.currentIndexChanged.connect(lambda _i, c=c: self._maybe_new_move(c))  # connected first: runs before the caller's
         c.setFocusPolicy(Qt.StrongFocus)
         return c
+
+    def _select(self, c, shot):
+        """Pick `shot` in combo c, adding a move this combo has not got yet."""
+        i = c.findData(shot) if shot is not None else 0
+        if i < 0 and director.parse_move(shot):
+            i = c.count() - 2  # before Hold
+            c.insertItem(i, director.shot_name(shot, self.preset_name), shot)
+        c.setCurrentIndex(max(0, i))
+
+    def _maybe_new_move(self, c):
+        if c.currentData() != "new":
+            c.prev = c.currentIndex()
+            return
+        shot = self._ask_move()
+        c.blockSignals(True)
+        self._select(c, shot) if shot else c.setCurrentIndex(c.prev)  # cancel: back to the old shot
+        c.prev = c.currentIndex()
+        c.blockSignals(False)
+        # the caller's slot runs next on this same signal and reads currentData(): the move, or the old shot
+
+    def _ask_move(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("New move")
+        form = QFormLayout(dlg)
+        form.addRow(label("PTZ goes to the first preset off air, is cut to, then moves slowly to the second.\n"
+                          "Audience pan: 14 → 15. Zoom out from a player: tight preset → a wider one stored\n"
+                          "a little left or right, which sets the direction.", "hint"))  # fmt: skip
+        spins = []
+        for text, lo, hi, val in (("From preset", 1, 20, 1), ("To preset", 1, 20, 2), ("Over", 2, 99, 20)):
+            s = QSpinBox()
+            s.setRange(lo, hi)  # 2-99 s: the camera's timed move
+            s.setValue(val)
+            if text == "Over":
+                s.setSuffix(" s")
+            form.addRow(text, s)
+            spins.append(s)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        form.addRow(buttons)
+        if dlg.exec() != QDialog.Accepted or spins[0].value() == spins[1].value():
+            return None
+        return director.move(*(s.value() for s in spins))
 
     def _secs_spin(self, current, blank, on_change):
         """Move time in seconds; the lowest value (1) means "not set here" and shows `blank`."""
@@ -212,6 +297,8 @@ class PlannerWindow(QWidget):
     # ---------------- ProPresenter (fetched off the UI thread)
     def _pp(self):
         self._addr_changed()
+        if self.fake:
+            return director.ProPresenter(f"127.0.0.1:{self.fake.port}")
         if not self.dcfg["propresenter"]:
             self.status.setText("Type ProPresenter's address first (ProPresenter > Settings > Network).")
             return None
@@ -242,8 +329,86 @@ class PlannerWindow(QWidget):
         if pp := self._pp():
             self._bg("song", lambda: (director.plan_key(uuid, arr), pp.presentation(uuid, arr)))
 
+    # ---------------- snapshots and plan files: plan the day before, on another computer
+    def save_snapshot(self):
+        if self.fake or not self._pp():
+            self.status.setText("Save snapshot needs the real ProPresenter: type its address above.")
+            return
+        day = datetime.date.today().isoformat()
+        path, _ = QFileDialog.getSaveFileName(self, "Save ProPresenter snapshot", f"practice-{day}.zip", "Snapshot (*.zip)")
+        if not path:
+            return
+        addr = self.dcfg["propresenter"]
+
+        def run():
+            try:
+                n = pp_snapshot.snapshot(addr, path, log=lambda _line: None)
+                return f"Saved {n} songs to {path}. Send this file to the camera director."
+            except Exception as e:
+                return f"Snapshot failed: {e}"
+        self._bg("msg", run)
+
+    def open_snapshot(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Open ProPresenter snapshot", "", "Snapshot (*.zip)")
+        if not path:
+            return
+        try:
+            snap = sim.Snapshot(pp_snapshot.unpack(path))
+        except Exception as e:
+            self.status.setText(f"Not a snapshot file: {e}")
+            return
+        self._close_snapshot()
+        self.fake = sim.FakeProPresenter(snap)
+        self.setWindowTitle(f"Director planner — snapshot {Path(path).name}")
+        self.load_songs()
+
+    def _close_snapshot(self):
+        if self.fake:
+            self.fake.close()
+            self.fake = None
+            self.setWindowTitle("Director planner")
+
+    def export_plans(self):
+        day = datetime.date.today().isoformat()
+        path, _ = QFileDialog.getSaveFileName(self, "Export plans", f"camera-plans-{day}.json", "Camera plans (*.json)")
+        if not path:
+            return
+        data = {"ptz_tracker_plans": 1, "director_plans": self.cfg["director_plans"], "shots": self.dcfg["shots"]}
+        try:
+            Path(path).write_text(json.dumps(data, indent=1), encoding="utf-8")
+        except OSError as e:
+            self.status.setText(f"Could not save: {e}")
+            return
+        self.status.setText(f"Exported {len(self.cfg['director_plans'])} song plans to {path}.")
+
+    def import_plans(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Import plans", "", "Camera plans (*.json)")
+        if not path:
+            return
+        try:
+            plans, shots = read_plans(path)
+        except Exception as e:
+            self.status.setText(f"Not a plans file: {e}")
+            return
+        self.cfg["director_plans"].update(plans)
+        self.dcfg["shots"].update(shots)
+        save_config(self.cfg)
+        self.on_change()
+        defaults = self.defaults()
+        for pt, c in self.default_combos.items():
+            c.blockSignals(True)
+            self._select(c, defaults[pt])
+            c.prev = c.currentIndex()
+            c.blockSignals(False)
+        if self.song:
+            self.show_song(*self.song)
+        self.status.setText(f"Imported {len(plans)} song plans from {Path(path).name}.")
+
     def _fetched(self, got):
         kind, result = got
+        if kind == "msg":
+            self.status.setText(result)
+            return
         if kind == "songs":
             source, result = result
             if not result:
@@ -319,7 +484,8 @@ class PlannerWindow(QWidget):
         for other in self.part_combos.get(gname, []):
             if other is not combo:
                 other.blockSignals(True)
-                other.setCurrentIndex(combo.currentIndex())
+                self._select(other, shot)  # by shot, not index: a new move may be in one combo only
+                other.prev = other.currentIndex()
                 other.blockSignals(False)
         self._plan_edited()
 
@@ -354,7 +520,9 @@ class PlannerWindow(QWidget):
         flat, prev = director.flatten(parts), None
         for n, (i, gname, shot) in enumerate(seq, 1):
             line = f"{n}.  slide {i + 1}  {gname}  →  {director.shot_name(shot, self.preset_name)}"
-            if isinstance(shot, int) and isinstance(prev, int):
+            if director.parse_move(shot):
+                line += "   (camera moves on wide, cuts, then glides on air)"
+            elif isinstance(shot, int) and director.is_ptz(prev):
                 line += f"   (pans on air, {director.move_secs(flat, plan, i, self.dcfg['glide_secs'])} s)"
             elif isinstance(shot, int):
                 line += "   (camera moves on wide, then cuts)"

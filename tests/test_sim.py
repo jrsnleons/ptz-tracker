@@ -108,12 +108,75 @@ def window(folder):
     w.close()
 
 
+def planner_files(folder, tmp):
+    """Practice day: snapshot to a zip; planner opens it offline; plans go out to a file and back in."""
+    import zipfile
+
+    from PySide6.QtWidgets import QApplication
+
+    from ptztracker import planner_ui, pp_snapshot
+
+    tmp = Path(tmp)
+    fake = sim.FakeProPresenter(sim.Snapshot(folder))
+    n = pp_snapshot.snapshot(f"127.0.0.1:{fake.port}", tmp / "practice.zip", log=lambda _l: None)
+    fake.close()
+    snap = sim.Snapshot(pp_snapshot.unpack(tmp / "practice.zip"))
+    check("snapshot zip round trip", n == 1 and list(snap.presentations) == ["S1"])  # test snapshot has thumb 2 only; the copy stops at the first gap
+    with zipfile.ZipFile(tmp / "evil.zip", "w") as z:
+        z.writestr("../evil.txt", "x")
+    try:
+        pp_snapshot.unpack(tmp / "evil.zip")
+        check("zip with ../ refused", False)
+    except ValueError:
+        check("zip with ../ refused", True)
+    try:
+        pp_snapshot.snapshot("127.0.0.1:1", tmp / "none.zip")
+        check("no ProPresenter -> clear error", False)
+    except RuntimeError:
+        check("no ProPresenter -> clear error", not (tmp / "none.zip").exists())
+
+    planner_ui.save_config = lambda cfg: None  # never the user's real config in tests
+    app = QApplication.instance() or QApplication([])
+    cfg = copy.deepcopy(config.DEFAULT_CONFIG)
+    cfg["director"]["propresenter"] = "192.168.254.120:49163"
+    w = planner_ui.PlannerWindow(cfg, lambda n: "", lambda: None)
+    pick = lambda p: staticmethod(lambda *a, **k: (str(p), ""))  # noqa: E731
+    planner_ui.QFileDialog.getOpenFileName = pick(tmp / "practice.zip")
+    w.open_snapshot()
+    end = time.monotonic() + 3
+    while time.monotonic() < end and w.songs.count() == 0:
+        app.processEvents()
+        time.sleep(0.05)
+    check("planner lists songs from the snapshot", w.songs.count() == 1 and "Amazing Grace" in w.songs.item(0).text())
+    check("snapshot does not replace the real address", cfg["director"]["propresenter"] == "192.168.254.120:49163")
+
+    cfg["director_plans"]["S1|A1"] = {"name": "Amazing Grace", "parts": {"Chorus": 3}, "slides": {}}
+    cfg["director"]["shots"]["verse"] = 5
+    planner_ui.QFileDialog.getSaveFileName = pick(tmp / "plans.json")
+    w.export_plans()
+    w._close_snapshot()
+    w.close()
+    church = copy.deepcopy(config.DEFAULT_CONFIG)
+    church["director_plans"]["OTHER"] = {"name": "Other", "parts": {"Verse": 2}, "slides": {}}
+    w2 = planner_ui.PlannerWindow(church, lambda n: "", lambda: None)
+    planner_ui.QFileDialog.getOpenFileName = pick(tmp / "plans.json")
+    w2.import_plans()
+    check("import adds plans and keeps the church's own", set(church["director_plans"]) == {"S1|A1", "OTHER"}, church["director_plans"])
+    check("import brings suggested shots", church["director"]["shots"].get("verse") == 5)
+    (tmp / "bad.json").write_text("[1, 2]", encoding="utf-8")
+    planner_ui.QFileDialog.getOpenFileName = pick(tmp / "bad.json")
+    w2.import_plans()
+    check("bad plans file refused", w2.status.text().startswith("Not a plans file") and len(church["director_plans"]) == 2)
+    w2.close()
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
-        folder = make_snapshot(d)
+        folder = make_snapshot(Path(d) / "snap")
         fake_server(folder)
         engine()
         window(folder)
+        planner_files(folder, d)
     print("all passed" if ok else "SOME FAILED")
     sys.exit(0 if ok else 1)
 
