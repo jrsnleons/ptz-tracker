@@ -388,9 +388,10 @@ class RemoteControl(QObject):
             h = QHBoxLayout(row)
             h.setContentsMargins(0, 0, 0, 0)
             h.addWidget(label(f"{'●' if active else '○'}  {name}"), 1)
-            kick = QPushButton("Disconnect")
+            kick = QPushButton("Unpair")
             kick.setObjectName("link")
-            kick.clicked.connect(lambda _=False, c=cid: self.server and self.server.kick(c))
+            kick.setToolTip("Disconnects this device and forgets it: it needs the PIN to control the camera again")
+            kick.clicked.connect(lambda _=False, c=cid: self.unpair(c))
             h.addWidget(kick)
             self.clients_box.addWidget(row)
 
@@ -400,6 +401,15 @@ class RemoteControl(QObject):
             self.server.set_pin(self.cfg["pin"])
         self.win._save()
         self._refresh_tab()
+
+    def unpair(self, cid):
+        """Removes one device: its token goes from the server and the saved config; it needs the PIN to come back."""
+        token = self.server.unpair(cid) if self.server else None
+        if token:
+            name = self.cfg["tokens"].pop(token, "the device")
+            self.win._save()
+            self.win.statusBar().showMessage(f"Unpaired {name}. It needs the PIN to control the camera again")
+        self._refresh_clients()
 
     def forget_all(self):
         self.cfg["tokens"] = {}

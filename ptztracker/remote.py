@@ -200,6 +200,18 @@ class RemoteServer:
     def kick(self, cid):
         self._call(lambda: self._close(cid))
 
+    def unpair(self, cid):
+        """Forgets the token of connected device cid and closes it with 4003, so the page drops its token and asks
+        for the PIN again. Returns the token removed (for the saved config), or None if that device is gone."""
+        c = self.clients.get(cid)  # read from the Qt thread like client_list(); a stale view is fine
+        token = getattr(c, "token", None)
+        if not token:
+            return None
+        with self._lock:
+            self._tokens.pop(token, None)
+        self._call(self._kick_unknown)  # closes every socket whose token is no longer known, with 4003
+        return token
+
     def client_list(self):
         """[(id, name, controlling recently)] — read from the Qt thread; a stale view is fine."""
         now = time.monotonic()

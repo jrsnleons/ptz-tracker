@@ -143,6 +143,30 @@ def test_server(app):
     check("leaving is reported", len(left) == 1)
     check("pairing is reported with the device name", paired == ["Test iPad"])
 
+    srv.set_pin("4817")  # clears the lockout left by the wrong-PIN test
+
+    async def unpair_one(first_token):
+        async with aiohttp.ClientSession() as s:
+            async with s.post(base + "/api/pair", json={"pin": "4817", "name": "Phone"}) as r:
+                phone_token = (await r.json())["token"]
+            async with s.ws_connect(base + f"/ws?token={phone_token}") as ws:
+                for _ in range(20):
+                    if len(srv.clients) == 1:
+                        break
+                    await asyncio.sleep(0.1)
+                tok = srv.unpair(next(iter(srv.clients)))
+                check("unpair returns that device's token", tok == phone_token)
+                await ws.receive(timeout=2)
+                check("the device is closed with 4003 (forget your token)", ws.close_code == 4003, ws.close_code)
+            async with s.get(base + "/api/check", params={"token": phone_token}) as r:
+                check("its token no longer works", r.status == 401)
+            async with s.get(base + "/api/check", params={"token": first_token}) as r:
+                check("the other paired device is untouched", r.status == 200)
+            return phone_token
+
+    loop.run_until_complete(unpair_one(token))
+    check("unpair of a device that has gone is a no-op", srv.unpair("nope") is None)
+
     srv.set_tokens({})
 
     async def unpaired():
@@ -224,6 +248,10 @@ def test_window(app):
     r.enable_check.setChecked(True)
     check("turning it on starts the server", r.server is not None and r.server.running, r.server and r.server.error)
     check("the tab shows the address and PIN", r.url_label.text().startswith("http://") and r.pin_label.text() == r.cfg["pin"])
+    r.cfg["tokens"]["t1"] = "Old phone"
+    r.server.unpair = lambda cid: "t1"   # stand-in: no device is connected in this test
+    r.unpair("x")
+    check("Unpair drops the device from the saved tokens", "t1" not in r.cfg["tokens"])
     old = r.cfg["pin"]
     while r.cfg["pin"] == old:
         r.new_pin()
