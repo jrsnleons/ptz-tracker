@@ -89,6 +89,8 @@ def main():
 
     worst = min(contrast(widgets.INK3, bg) for bg in (widgets.TILE, widgets.RAISED, widgets.PANEL, widgets.GROUND))
     check("hint text (INK3) is at least 4.5:1 on every surface", worst >= 4.5, round(worst, 2))
+    check("white text on the selection colour is at least 4.5:1", contrast("#FFFFFF", widgets.ACCENT) >= 4.5, round(contrast("#FFFFFF", widgets.ACCENT), 2))
+    check("focus border (ACCENT) is at least 3:1 on a field", contrast(widgets.ACCENT, widgets.RAISED) >= 3, round(contrast(widgets.ACCENT, widgets.RAISED), 2))
 
     print("all passed" if ok else "SOME FAILED")
     return 0 if ok else 1
