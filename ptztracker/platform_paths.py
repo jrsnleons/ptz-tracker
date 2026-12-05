@@ -4,6 +4,7 @@ import sys
 
 IS_MAC = sys.platform == "darwin"
 IS_WIN = sys.platform.startswith("win")
+IS_LINUX = sys.platform.startswith("linux")
 APP_NAME = "PTZ Tracker"
 
 

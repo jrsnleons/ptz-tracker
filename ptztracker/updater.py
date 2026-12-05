@@ -36,6 +36,19 @@ xattr -dr com.apple.quarantine "$3" 2>/dev/null
 open "$3"
 """
 
+LINUX_HELPER = """#!/bin/sh
+# usage: helper.sh <pid of the running app> <new .AppImage> <installed .AppImage>
+while kill -0 "$1" 2>/dev/null; do sleep 0.3; done
+sleep 0.5
+TMP="$3.new.$$"
+if cp "$2" "$TMP" && chmod +x "$TMP" && mv -f "$TMP" "$3"; then
+  rm -f "$2"
+else
+  rm -f "$TMP"
+fi
+exec "$3"
+"""
+
 
 def parse_version(text):
     """'v1.2.10' -> (1, 2, 10). Anything unparseable is (0,) so it never looks newer."""
@@ -79,7 +92,11 @@ def parse_latest(data):
 
 
 def platform_key():
-    return "windows" if platform_paths.IS_WIN else "mac" if platform_paths.IS_MAC else None
+    if platform_paths.IS_WIN:
+        return "windows"
+    if platform_paths.IS_MAC:
+        return "mac"
+    return "linux" if platform_paths.IS_LINUX else None
 
 
 def pick_asset(release, key=None):
@@ -153,12 +170,21 @@ def mac_bundle(executable=None):
     return None
 
 
+def appimage_path(env=None):
+    """The running .AppImage file (its runtime sets $APPIMAGE), or None when not run as one."""
+    p = (os.environ if env is None else env).get("APPIMAGE")
+    return p if p and os.path.isfile(p) else None
+
+
 def can_self_update():
     """Only a packaged app replaces itself; from source we just point at the release page."""
     if not getattr(sys, "frozen", False):
         return False
     if platform_paths.IS_WIN:
         return True
+    if platform_paths.IS_LINUX:
+        img = appimage_path()
+        return bool(img and os.access(os.path.dirname(img), os.W_OK) and os.access(img, os.W_OK))
     b = mac_bundle()
     return bool(platform_paths.IS_MAC and b and os.access(os.path.dirname(b), os.W_OK) and os.access(b, os.W_OK))
 
@@ -193,5 +219,21 @@ def apply_mac(zip_path, bundle=None, pid=None):
     os.chmod(helper, 0o755)
     subprocess.Popen(
         ["/bin/sh", helper, str(pid or os.getpid()), new, bundle],
+        start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )  # fmt: skip
+
+
+def apply_linux(new_image, target=None, pid=None):
+    """Starts a helper that copies the new AppImage over the running one once this process has quit, then starts it."""
+    target = target or appimage_path()
+    if not target:
+        raise RuntimeError("not running from an AppImage")
+    os.chmod(new_image, 0o755)
+    helper = os.path.join(os.path.dirname(new_image), "swap.sh")
+    with open(helper, "w") as f:
+        f.write(LINUX_HELPER)
+    os.chmod(helper, 0o755)
+    subprocess.Popen(
+        ["/bin/sh", helper, str(pid or os.getpid()), new_image, target],
         start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )  # fmt: skip

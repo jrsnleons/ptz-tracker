@@ -175,6 +175,8 @@ class UpdateMixin:
             self.update_label.setText("Installing the update…")
             if platform_paths.IS_WIN:
                 updater.apply_windows(path)
+            elif platform_paths.IS_LINUX:
+                updater.apply_linux(path)
             else:
                 updater.apply_mac(path)
             log.info("update handed over, quitting")

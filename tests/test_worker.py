@@ -2,8 +2,14 @@
 
     .venv/bin/python -m tests.test_worker
 """
+import os
 import sys
+import tempfile
 import time
+
+os.environ["HOME"] = os.environ["APPDATA"] = os.environ["LOCALAPPDATA"] = tempfile.mkdtemp()  # never touch the real config
+for _k in ("XDG_CONFIG_HOME", "XDG_STATE_HOME"):  # Linux reads these before HOME
+    os.environ.pop(_k, None)
 
 import numpy as np
 from PySide6.QtCore import QCoreApplication

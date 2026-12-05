@@ -8,6 +8,8 @@ import sys
 import tempfile
 
 os.environ["HOME"] = os.environ["APPDATA"] = os.environ["LOCALAPPDATA"] = tempfile.mkdtemp()  # never touch the real config
+for _k in ("XDG_CONFIG_HOME", "XDG_STATE_HOME"):  # Linux reads these before HOME
+    os.environ.pop(_k, None)
 
 from ptztracker import config
 

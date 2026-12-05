@@ -58,7 +58,7 @@ def main():
     check("windows pick", updater.pick_asset(rel, "windows") == ("PTZ-Tracker-Setup.exe", "aa" * 32))
     check("mac pick", updater.pick_asset(rel, "mac") == ("PTZ-Tracker-mac.zip", "cc" * 32))
     check("no asset for a platform", updater.pick_asset(updater.parse_latest({"version": "1.2.1", "assets": {"mac": "m.zip"}}), "windows") == (None, None))
-    check("unknown platform", updater.pick_asset(rel, "linux") == (None, None))
+    check("platform with no asset in this release", updater.pick_asset(rel, "linux") == (None, None))
     check("asset without a hash gives None for it", updater.pick_asset(updater.parse_latest({"version": "1.2.1", "assets": {"mac": "m.zip"}}), "mac") == ("m.zip", None))
 
     d = tempfile.mkdtemp()
@@ -77,10 +77,40 @@ def main():
     check("no bundle when run from source", updater.mac_bundle("/usr/local/bin/python3") is None)
     check("from source the app does not self-update", not updater.can_self_update())
     check("mac helper waits for the pid and clears quarantine", "kill -0" in updater.MAC_HELPER and "com.apple.quarantine" in updater.MAC_HELPER and "open" in updater.MAC_HELPER)
+    linux_checks()
     download_checks()
     release_files()
     print("all passed" if ok else "SOME FAILED")
     sys.exit(0 if ok else 1)
+
+
+def linux_checks():
+    """AppImage path, swap helper, and the app menu entry (no real AppImage needed)."""
+    from ptztracker import linux_desktop
+
+    d = tempfile.mkdtemp()
+    img = os.path.join(d, "PTZ-Tracker-x86_64.AppImage")
+    with open(img, "wb") as fh:
+        fh.write(b"x")
+    check("APPIMAGE env gives the running file", updater.appimage_path({"APPIMAGE": img}) == img)
+    check("no APPIMAGE, or a missing file, is None", updater.appimage_path({}) is None and updater.appimage_path({"APPIMAGE": img + "x"}) is None)
+    h = updater.LINUX_HELPER
+    check("linux helper waits for the pid, swaps atomically and relaunches", "kill -0" in h and "mv -f" in h and 'exec "$3"' in h)
+
+    home = tempfile.mkdtemp()
+    icon = os.path.join(d, "icon.png")
+    with open(icon, "wb") as fh:
+        fh.write(b"png")
+    p = linux_desktop.install(img, icon, home)
+    text = open(p, encoding="utf-8").read() if p else ""
+    check("menu entry written with Exec pointing at the AppImage", p and f'Exec="{img}"' in text and "StartupWMClass=ptz-tracker" in text)
+    check("icon copied next to it", os.path.isfile(os.path.join(home, "icons", "hicolor", "256x256", "apps", "ptz-tracker.png")))
+    check("second launch changes nothing", linux_desktop.install(img, icon, home) is None)
+    moved = os.path.join(d, "moved.AppImage")
+    check("a moved AppImage rewrites the entry", linux_desktop.install(moved, icon, home) and moved in open(p, encoding="utf-8").read())
+    with open(p, "w", encoding="utf-8") as fh:
+        fh.write("[Desktop Entry]\nExec=/home/me/ptz-tracker/run.sh\n")
+    check("an entry the user wrote (run.sh) is left alone", linux_desktop.install(img, icon, home) is None and "run.sh" in open(p, encoding="utf-8").read())
 
 
 def download_checks():
@@ -131,7 +161,7 @@ def release_files():
             f.write(name.encode())
     data = ml.build(d, os.path.join(root, "packaging", "RELEASE_NOTES.md"))
     rel = updater.parse_latest(json.dumps(data))
-    check("make_latest output parses", rel and rel.version == __version__ and set(rel.assets) == {"windows", "windows_zip", "mac"})
+    check("make_latest output parses", rel and rel.version == __version__ and set(rel.assets) == {"windows", "windows_zip", "mac", "linux"})
     name, sha = updater.pick_asset(rel, "mac")
     check("and the hash it wrote verifies the file", updater.verify_sha256(os.path.join(d, name), sha))
     check("notes are the What's new section", rel.notes.startswith("- ") and "###" not in rel.notes)

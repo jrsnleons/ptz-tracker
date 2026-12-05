@@ -403,6 +403,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         msg = f"Found {len(names)} NDI source{'s' if len(names) != 1 else ''} on the network"
         if not names and platform_paths.IS_WIN:
             msg += ". If the camera is on, allow PTZ Tracker through Windows Firewall, or type its name above."
+        elif not names and platform_paths.IS_LINUX:
+            msg += ". If the camera is on, check avahi-daemon is running and firewalld allows mDNS, or type its name above."
         self.card_status.setText(msg)
 
     def connect_camera(self):
@@ -479,7 +481,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         if time.monotonic() - self._connected_at < NO_VIDEO_HINT:
             return
         if isinstance(self.source, NDISource):
-            fw = " Allow PTZ Tracker through Windows Firewall (Private networks)." if platform_paths.IS_WIN else ""
+            fw = (" Allow PTZ Tracker through Windows Firewall (Private networks)." if platform_paths.IS_WIN
+                  else " Check firewalld lets NDI through (TCP 5960-5990, mDNS)." if platform_paths.IS_LINUX else "")
             hint = f"No video from {self.source.name} yet. Check the camera is on and on this network.{fw}"
         else:
             hint = f"No video from {self.source.name} yet. Close other apps using it, or try another source."
@@ -2026,6 +2029,10 @@ def main():
             pass
     app = QApplication(sys.argv)
     app.setApplicationName("PTZ Tracker")
+    app.setDesktopFileName("ptz-tracker")  # Wayland/KDE: matches the menu entry, so the window gets its icon
+    from . import linux_desktop
+
+    linux_desktop.install_for_running_appimage()
     app.setStyle("Fusion")
     app.setPalette(dark_palette())
     app.setStyleSheet(STYLE)

@@ -9,7 +9,7 @@ import re
 import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-ASSETS = {"windows": "PTZ-Tracker-Setup.exe", "windows_zip": "PTZ-Tracker-windows.zip", "mac": "PTZ-Tracker-mac.zip"}
+ASSETS = {"windows": "PTZ-Tracker-Setup.exe", "windows_zip": "PTZ-Tracker-windows.zip", "mac": "PTZ-Tracker-mac.zip", "linux": "PTZ-Tracker-x86_64.AppImage"}
 
 
 def version():

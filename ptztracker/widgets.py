@@ -60,8 +60,12 @@ if platform_paths.IS_WIN:
     # Segoe UI Variable ships with Windows 11 only; Windows 10 falls back to Segoe UI
     UI_FONT, MONO_FONT, MOD = "Segoe UI Variable Text", "Cascadia Mono", "Ctrl"
     QFont.insertSubstitution(UI_FONT, "Segoe UI")
-else:
+elif platform_paths.IS_MAC:
     UI_FONT, MONO_FONT, MOD = ".AppleSystemUIFont", "Menlo", "⌘"
+else:  # Linux: Noto Sans is the KDE / Fedora default; fontconfig picks a sans if it's missing
+    UI_FONT, MONO_FONT, MOD = "Noto Sans", "Noto Sans Mono", "Ctrl"
+    QFont.insertSubstitutions(UI_FONT, ["Cantarell", "DejaVu Sans"])
+    QFont.insertSubstitutions(MONO_FONT, ["Hack", "DejaVu Sans Mono"])
 
 STYLE = f"""
 QWidget {{ color: {INK}; font-size: 13px; font-family: "{UI_FONT}", "Segoe UI", sans-serif; }}

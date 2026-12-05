@@ -1,0 +1,7 @@
+# Keep LF in the repo and on every OS (Linux/Mac shells break on CRLF); .bat stays CRLF for cmd.exe.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.onnx binary
+*.ico binary
+*.icns binary
+*.png binary

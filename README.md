@@ -4,10 +4,11 @@ PTZ Tracker 1.2: head tracking and manual PTZ control for the Canon CR-N300, on 
 
 ## Download
 
-One release per version on the [Releases](https://github.com/jrsnleons/ptz-tracker/releases) page, with both builds:
+One release per version on the [Releases](https://github.com/jrsnleons/ptz-tracker/releases) page, with every build:
 
 - **Windows** (10/11 x64): `PTZ-Tracker-Setup.exe` installs it with a Start menu and desktop shortcut. Or download `PTZ-Tracker-windows.zip`, unzip anywhere and run `PTZ Tracker.exe` (no install needed). Allow it through Windows Firewall (Private networks) on first run so NDI discovery works.
 - **Mac** (Apple Silicon, macOS 13+): `PTZ-Tracker-mac.zip`. Unzip, drag *PTZ Tracker.app* to Applications, then right-click → Open the first time (it is ad-hoc signed, not notarized).
+- **Linux** (x86_64): `PTZ-Tracker-x86_64.AppImage`, see [Linux](#linux-fedora-kde).
 - `latest.json` is what the app reads to find updates.
 
 ### Updates
@@ -32,6 +33,20 @@ Bump `ptztracker/version.py`, update `packaging/RELEASE_NOTES.md` (the *What's n
 Settings are in `%APPDATA%\PTZ Tracker\config.json`, logs in `%LOCALAPPDATA%\PTZ Tracker\Logs\` (`perf.log`, and `app.log` for errors).
 If the NDI camera isn't listed, allow PTZ Tracker through Windows Firewall, or connect once with *Camera IP* filled in: from the next launch the app also asks the camera directly instead of relying only on network discovery.
 Build on a Windows PC with Python 3.12: `powershell -ExecutionPolicy Bypass -File packaging\build_win.ps1` → `dist\PTZ Tracker\PTZ Tracker.exe`, the zip, and the installer if Inno Setup is installed. PyInstaller can't cross-compile, so on a Mac push a `v*` tag (or run the *Release* workflow): GitHub Actions builds, smoke-tests and publishes it.
+
+## Linux (Fedora KDE)
+
+**AppImage** (from the release that first includes it): download `PTZ-Tracker-x86_64.AppImage` from Releases, put it somewhere you keep it (e.g. `~/Applications`), `chmod +x` it and run it. The first launch adds *PTZ Tracker* to the app menu with its icon (`~/.local/share/applications/ptz-tracker.desktop`; it is updated if you move the file). *Update now* swaps the AppImage in place, like the Mac app, as long as its folder is writable. It needs glibc 2.35 or newer (Ubuntu 22.04, Fedora 36 and later).
+
+Build one yourself with `PYTHON=.venv/bin/python packaging/build_linux.sh` (needs `pyinstaller==6.22.3` in the venv, plus `binutils` and `file`; it downloads `appimagetool` 1.9.1 into `build/`) → `dist/PTZ-Tracker-x86_64.AppImage`. The release workflow builds it on Ubuntu 22.04 and self-tests it.
+
+**From source:**
+
+1. `sudo dnf install uv git` (uv fetches Python 3.12 itself; Fedora's own Python may be newer).
+2. `./run.sh`: the first run creates `.venv` and installs `requirements.txt` (NDI comes inside `cyndilib`, no SDK install needed).
+3. Optional: `packaging/linux/install-desktop.sh` adds *PTZ Tracker* to the KDE app menu (with its icon) pointing at this folder. The AppImage leaves this entry alone; delete it if you switch to the AppImage.
+
+Settings are in `~/.config/PTZ Tracker/config.json`, logs in `~/.local/state/PTZ Tracker/`. Copy `config.json` over from `%APPDATA%\PTZ Tracker\` on the Windows PC to keep presets, keys and plans. NDI discovery needs `avahi-daemon` running (it is by default) and firewalld letting mDNS and TCP 5960-5990 through; the Workstation/KDE zone does. If the camera still isn't listed, connect once with *Camera IP* filled in. Detection runs on the CPU (`onnxruntime`); with an NVIDIA card, `onnxruntime-gpu` in the venv adds CUDA.
 
 ## Run
 

@@ -13,6 +13,8 @@ import time
 
 HERE = pathlib.Path(__file__).parent
 ENV = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONIOENCODING": "utf-8", "PTZ_NO_UPDATE_CHECK": "1"}
+if sys.platform.startswith("linux"):  # Qt's PipeWire audio segfaults with no PipeWire session (CI, ssh); tests need no sound
+    ENV.setdefault("QT_AUDIO_BACKEND", "alsa")
 
 
 def tail(text, n=20):

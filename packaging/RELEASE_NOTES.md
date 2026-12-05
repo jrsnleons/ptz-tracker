@@ -1,6 +1,10 @@
-## PTZ Tracker 1.5.3
+## PTZ Tracker 1.5.3.1
 
 ### What's new
+- **Linux build.** `PTZ-Tracker-x86_64.AppImage` runs on Fedora, Ubuntu and other distros (glibc 2.35+). Make it executable and run it; it adds itself to the app menu and updates itself like the Mac and Windows apps.
+- No changes for Windows or Mac beyond 1.5.3.
+
+### In 1.5.3
 - **Auto director.** Follows ProPresenter: each song part (verse, chorus, bridge…) gets a shot, and the app cuts the GoStream and moves the PTZ by itself. The worship audio is the backup cue. Turn it on with the *Auto director* switch or **F2**. A red tally on the video shows when the PTZ is on air.
 - **Planner** (top bar). Pick a shot for each part of each song, or for one lyric line. *Check plan* shows what will go on program. Parts you skip use the suggested shot for their type.
 - **Slow moves.** *New move* in a shot list makes a pan or a slow zoom-out from one preset to another over a set time (e.g. an audience pan 14 → 15). Fast and slow songs, and single parts, can set their own move time.
