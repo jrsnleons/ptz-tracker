@@ -2,7 +2,10 @@
 
 ### What's new
 - **Linux build.** `PTZ-Tracker-x86_64.AppImage` runs on Fedora, Ubuntu and other distros (glibc 2.35+). Make it executable and run it; it adds itself to the app menu and updates itself like the Mac and Windows apps.
-- No changes for Windows or Mac beyond 1.5.3.
+- **New look.** Warmer booth colours, speed dials for pan/tilt and zoom, short animations, and a tidier planner and Settings.
+- **Keys let go when the window loses focus.** A camera move held on the keyboard stops if you click into another app, instead of carrying on.
+- **Phone remote: Unpair removes just that device.** It can't reconnect without the PIN.
+- **Safer updates.** A download that fails its checksum is deleted, never opened.
 
 ### In 1.5.3
 - **Auto director.** Follows ProPresenter: each song part (verse, chorus, bridge…) gets a shot, and the app cuts the GoStream and moves the PTZ by itself. The worship audio is the backup cue. Turn it on with the *Auto director* switch or **F2**. A red tally on the video shows when the PTZ is on air.
