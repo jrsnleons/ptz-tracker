@@ -156,8 +156,10 @@ def main():
 
         def store_preset(self, n, name=None, speed=None):
             self.log.append(("store", n, speed))
+            self.names[n] = name
 
     w.cam = CanonCam()
+    w.cam.names = {}
     w.canon_api = object()  # any client: _canon_update only checks that one is connected
     w.cfg["preset_names"].pop("4", None)
     w._canon_update({"p.4.name.utf8": "Lectern", "p.5.name.utf8": "Choir"})
@@ -170,6 +172,8 @@ def main():
     check("recall sends a preset's own speed, else the camera's saved one", w.cam.log[-2:] == [("recall", 4, 30), ("recall", 5, None)], w.cam.log[-2:])
     w.preset(4, store=True)
     check("storing keeps the preset's speed", w.cam.log[-1] == ("store", 4, 30), w.cam.log[-1])
+    w.preset(5, store=True)
+    check("storing sends the name given here to the camera", w.cam.names[5] == "Band" and w.cam.log[-1] == ("store", 5, None), (w.cam.names, w.cam.log[-1]))
     check("the speed shows in the tooltip", "Recall speed 30" in w.preset_btns[3].toolTip())
     w._set_preset_speed(4, None)
     w.preset(4)

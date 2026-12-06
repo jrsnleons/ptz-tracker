@@ -900,7 +900,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         menu.exec(QCursor.pos())
 
     def _rename_preset(self, n):
-        text, ok = QInputDialog.getText(self, "Rename preset", f"Name for preset {n}", text=self.preset_name(n))
+        note = "\n\nThe camera gets this name the next time you store this preset here: its web API can only rename a preset by storing it again." if "preset_speed" in self._caps() else ""
+        text, ok = QInputDialog.getText(self, "Rename preset", f"Name for preset {n}{note}", text=self.preset_name(n))
         if ok:
             self._set_preset_name(n, text)
 
@@ -942,8 +943,12 @@ class MainWindow(UpdateMixin, QMainWindow):
             ) != QMessageBox.Yes:
                 self.store_btn.setChecked(False)
                 return
-            sp = self.cfg["preset_speeds"].get(str(n)) if "preset_speed" in self._caps() else None  # the default is for recall only
-            self.cam.store_preset(n, speed=sp) if sp else self.cam.store_preset(n)
+            if "preset_speed" in self._caps():  # Canon API: the camera keeps a name and speed with each preset
+                # the camera can only take a new name by storing the preset again, so a name given here goes out now
+                sp = self.cfg["preset_speeds"].get(str(n))  # the default speed is for recall only
+                self.cam.store_preset(n, name=self.preset_name(n) or None, **({"speed": sp} if sp else {}))
+            else:
+                self.cam.store_preset(n)
             self.statusBar().showMessage(f"Stored preset {n}")
             self.store_btn.setChecked(False)
         else:
