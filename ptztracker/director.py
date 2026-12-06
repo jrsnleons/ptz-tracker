@@ -171,12 +171,14 @@ def plan_key(uuid, arrangement=""):
 
 
 def plan_for(plans, key):
-    """The plan for `key`. A plan saved for the bare presentation (before arrangements) still gives its per-part
-    shots and times; its per-slide picks are dropped, since slide numbers differ between arrangements."""
+    """The plan for `key`. Failing that, another plan of the same presentation still gives its per-part shots and
+    times: the one saved for the bare presentation (before arrangements), or, when the live arrangement is not known,
+    one saved for an arrangement. Per-slide picks are dropped, since slide numbers differ between arrangements."""
     if key in plans:
         return plans[key]
-    base = plans.get(key.split("/")[0])
-    return {k: v for k, v in base.items() if k not in ("slides", "slide_secs")} if base else {}
+    bare = key.split("/")[0]
+    base = plans.get(bare) or next((p for k, p in plans.items() if k.startswith(bare + "/")), None)
+    return {k: v for k, v in base.items() if k not in ("slides", "slide_secs", "slide_gain")} if base else {}
 
 
 def move_secs(flat, plan, i, default):
@@ -199,7 +201,8 @@ def slide_cue(d, plans, key, parts, index, prev, now):
     Even with no shot the cue is made, so the audio backup stands back while slides are changing."""
     plan, flat = plan_for(plans, key), flatten(parts)
     shot = cue_at(flat, plan, d.defaults, index, prev)
-    d.cue(shot, now, secs=move_secs(flat, plan, index, None))
+    nxt = cue_at(flat, plan, d.defaults, index + 1, index) if isinstance(index, int) else None
+    d.cue(shot, now, secs=move_secs(flat, plan, index, None), next_shot=nxt)
     return shot
 
 
@@ -258,14 +261,18 @@ class Director:
         self.last_pp = -1e9
         self.want = None
         self.want_secs = self.glide_secs = None  # PTZ -> PTZ move time asked for / of the last glide (None = global)
+        self.preroll = None  # preset the next slide's PTZ shot starts on: recalled early while the wide is on program
 
-    def cue(self, shot, now, source="propresenter", secs=None):
-        """A part change asks for `shot`. The newest cue wins; tick() carries it out."""
+    def cue(self, shot, now, source="propresenter", secs=None, next_shot=None):
+        """A part change asks for `shot`; `next_shot` is what the next slide will ask for, so the PTZ can get there a
+        slide early while it is off program. The newest cue wins; tick() carries it out."""
         if source == "audio":
             if now - self.last_pp < AUDIO_AFTER_PP:
                 return
         else:
             self.last_pp = now
+            mv, z = parse_move(next_shot), parse_zoom(next_shot)
+            self.preroll = mv[0] if mv else z[0] if z else next_shot if isinstance(next_shot, int) else None
         if shot not in (None, "hold"):
             self.want, self.want_secs = shot, secs
 
@@ -280,6 +287,13 @@ class Director:
     def tick(self, now, settled=None):
         """settled: camera position unchanged lately (None = no readings, go by time). Returns actions to send:
         ("cut", input), ("preset", n) off air, ("glide", n) slow on air, ("zoomout", secs) slow zoom out on air."""
+        acts = self._tick(now, settled)
+        if not acts and self.want is None and self.preroll is not None and self.preroll != self.ptz_at \
+                and self.on_air == "wide" and now - self.last_switch >= MIX_TIME:  # fmt: skip
+            acts.append(self._recall(self.preroll, now))  # pre-roll: the next slide's preset, off program
+        return acts
+
+    def _tick(self, now, settled):
         want, acts = self.want, []
         if want is None:
             return acts
@@ -447,10 +461,11 @@ class ProPresenter:
         return act.get("name", ""), items
 
     def live_arrangement(self, uuid):
-        """Arrangement uuid the live playlist item plays presentation `uuid` with ("" = none / not from a playlist)."""
+        """Arrangement uuid the live playlist item plays presentation `uuid` with ("" = none), or None when the live
+        item is another presentation (not from a playlist, or ProPresenter has not caught up with a song change)."""
         item = ((self.get("/v1/playlist/active") or {}).get("presentation") or {}).get("playlist_item") or {}
         pi = item.get("presentation_info") or {}
-        return pi.get("arrangement_uuid") or "" if pi.get("presentation_uuid") == uuid else ""
+        return pi.get("arrangement_uuid") or "" if pi.get("presentation_uuid") == uuid else None
 
     def presentation(self, uuid, arrangement=""):
         """(name, [{"name": group, "slides": [text]}]) or None.
@@ -501,7 +516,7 @@ class ProPresenterWatch(threading.Thread):
             new_song = last is None or last[0] != uuid
             past_end = cached is not None and isinstance(index, int) and index >= len(flatten(cached[1]))
             if cached is None or new_song or past_end:  # re-read on each song start: it (or its arrangement) may have changed
-                arr = self.pp.live_arrangement(uuid)
+                arr = self._arrangement(uuid)
                 got = self.pp.presentation(uuid, arr)
                 if got is not None:
                     self.cache[uuid] = (plan_key(uuid, arr), got[1])
@@ -514,6 +529,17 @@ class ProPresenterWatch(threading.Thread):
                 self.on_slide(key, name, index, prev, parts)
             except Exception:
                 log.exception("director slide handler")
+
+    def _arrangement(self, uuid):
+        """At a song change ProPresenter's active playlist item can still be the previous song for a moment; without
+        the arrangement the song's plan is not found and every part gets the suggested shot. So ask again briefly."""
+        for _ in range(8):
+            arr = self.pp.live_arrangement(uuid)
+            if arr is not None or self.stopped.wait(0.15):
+                break
+        if arr is None:
+            log.info("director: live arrangement of %s unknown; using any plan saved for that song", uuid)
+        return arr or ""
 
     def stop(self):
         self.stopped.set()

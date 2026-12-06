@@ -202,7 +202,7 @@ def propresenter():
     got = [g["name"] for g in pp.presentation("S1", "A1")[1]]
     check("arrangement order, repeats included", got == ["Chorus", "Verse 1", "Chorus"], got)
     check("arrangement by name too", [g["name"] for g in pp.presentation("S1", "Sunday")[1]] == got)
-    check("live arrangement from the playlist item", pp.live_arrangement("S1") == "A1" and pp.live_arrangement("S2") == "")
+    check("live arrangement from the playlist item", pp.live_arrangement("S1") == "A1" and pp.live_arrangement("S2") is None)
     check("missing presentation -> None", pp.presentation("nope") is None)
     check("slide index", pp.slide_index() == ("S1", "Amazing Grace", 1))
     check("active playlist in order, headers skipped",
@@ -295,6 +295,44 @@ def planner_notes():
     d.cue("7~15", 0.0)
     check("zoom out from wide: preset off air", d.tick(0.0) == [("preset", 7)])
     check("then cut and zoom out", d.tick(1.5, settled=True) == [("cut", 3), ("zoomout", 15)])
+
+    # live service notes
+    d = Director(2, 3, DEFAULTS)
+    d.on_air, d.last_switch = "wide", -10.0
+    d.cue(4, 0.0)
+    check("recall", d.tick(0.0) == [("preset", 4)])
+    check("cut once the readout is still, without waiting for the whole move", d.tick(1.2, settled=True) == [("cut", 3)])
+
+    d = Director(2, 3, DEFAULTS)
+    d.on_air, d.last_switch = "wide", -10.0
+    d.cue("wide", 0.0, next_shot="9>10/20")
+    check("pre-roll: next slide's start preset, while wide is on", d.tick(0.0) == [("preset", 9)])
+    check("pre-roll once", d.tick(0.5, settled=False) == [] and d.tick(2.0, settled=True) == [])
+    d.cue("9>10/20", 5.0)
+    check("cue slide: cut at once, then glide", d.tick(5.0, settled=True) == [("cut", 3), ("glide", 10)])
+    d.cue("wide", 20.0, next_shot=6)
+    check("no pre-roll while the PTZ is on program", d.tick(20.0) == [("cut", 2)] and d.tick(20.5) == [])
+    check("pre-roll after the dissolve", d.tick(21.6) == [("preset", 6)])
+    seen = []
+    d2 = Director(2, 3, DEFAULTS)
+    d2.cue = lambda shot, now, secs=None, next_shot=None: seen.append((shot, next_shot))
+    director.slide_cue(d2, {}, "K", SONG, 1, 0, 0.0)
+    check("slide cue tells the next slide's shot", seen == [(None, "wide")], seen)
+
+    w = director.ProPresenterWatch("127.0.0.1:1", lambda *a: None)
+    answers = [None, None, "A1"]
+    w.pp.live_arrangement = lambda uuid: answers.pop(0)
+    check("song change: asks again until the playlist item catches up", w._arrangement("S1") == "A1" and not answers)
+    w.pp.live_arrangement = lambda uuid: None
+    check("never catches up: no arrangement", w._arrangement("S1") == "")
+
+    from ptztracker.planner_ui import stored_presets
+    check("shot lists: only stored presets", stored_presets({3: "Leader", 42: "WL"}.get) == [3, 42])
+    check("camera list unknown: 1-20", stored_presets(lambda n: "") == list(range(1, 21)))
+
+    plans = {"S1/A1": {"parts": {"Title#1": 15}, "slides": {"0": 5}}}
+    check("arrangement unknown: the song's arrangement plan still applies (parts)",
+          director.plan_for(plans, "S1") == {"parts": {"Title#1": 15}})
 
     rows = director.training_rows("Song", song, {"parts": {"Interlude#2": 6}, "part_gain": {"Interlude#2": 12}}, DEFAULTS)
     check("training rows: one per slide, shot on program",
