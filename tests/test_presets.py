@@ -131,10 +131,17 @@ def main():
     key(Qt.Key_B)
     check("B raises it", w.pt_step == step + 1)
     key(Qt.Key_F)
-    check("F lowers zoom speed by 10 %, not pan/tilt", abs(w.zoom_speed - (zoom - 0.1)) < 1e-9 and w.pt_step == step + 1)
+    check("F lowers zoom speed by 5 %, not pan/tilt", abs(w.zoom_speed - (zoom - 0.05)) < 1e-9 and w.pt_step == step + 1)
     key(Qt.Key_G)
     key(Qt.Key_G)
-    check("G raises it", abs(w.zoom_speed - (zoom + 0.1)) < 1e-9 and w.view._toast[0] == f"Zoom speed {round((zoom + 0.1) * 100)} %", w.view._toast)
+    check("G raises it", abs(w.zoom_speed - (zoom + 0.05)) < 1e-9 and w.view._toast[0] == f"Zoom speed {round((zoom + 0.05) * 100)} %", w.view._toast)
+    w._target_stat({})
+    no_target = w.release_btn.isEnabled()
+    w.worker.tracking_enabled = True
+    w._target_stat({"box": (0, 0, 10, 10)})
+    check("the release ✕ works only while someone is locked", not no_target and w.release_btn.isEnabled())
+    w.worker.tracking_enabled = False
+    w._target_stat({})
     check("unbound key is left alone", key(Qt.Key_J, press=False) is False and key(Qt.Key_K) is False)
     w.cam.log.clear()
     w.eventFilter(None, QKeyEvent(QEvent.KeyPress, int(Qt.Key_Comma), Qt.ControlModifier))
@@ -144,8 +151,8 @@ def main():
     class CanonCam(Cam):
         caps = frozenset({"preset_speed"})
 
-        def recall_preset(self, n, speed=None):
-            self.log.append(("recall", n, speed))
+        def recall_preset(self, n, speed=None, secs=None):
+            self.log.append(("recall", n, speed) if secs is None else ("recall", n, "secs", secs))
 
         def store_preset(self, n, name=None, speed=None):
             self.log.append(("store", n, speed))
@@ -169,8 +176,13 @@ def main():
     check("clearing it goes back to the camera's saved speed", w.cam.log[-1] == ("recall", 4, None) and "4" not in w.cfg["preset_speeds"])
     w.canon_info = {"p.ptzspeed.min": "1", "p.ptzspeed.max": "90"}
     w._refresh_presets()
-    check("speed slider follows the camera's range, off by default", w.pspeed.slider.maximum() == 90 and w.pspeed_saved.isChecked() and not w.pspeed.isEnabled())
-    w.pspeed_saved.toggle()  # click() ignores a disabled rail
+    check("speed slider follows the camera's range, saved speed by default", w.pspeed.slider.maximum() == 90 and w.pmode.currentData() == "saved" and w.pspeed.isHidden())
+
+    def pick(mode):
+        w.pmode.setCurrentIndex(w.pmode.findData(mode))
+        w.pmode.activated.emit(w.pmode.currentIndex())
+
+    pick("speed")
     w.pspeed.slider.setValue(55)
     w.preset(7)
     w.preset(4)
@@ -178,9 +190,17 @@ def main():
     w._set_preset_speed(4, 30)
     w.preset(4)
     check("a preset's own speed beats the default", w.cam.log[-1] == ("recall", 4, 30))
+    pick("time")
+    w.ptime.slider.setValue(8)
+    w.preset(7)
+    w.preset(4)
+    check("time mode: presets arrive in the set seconds; a preset's own speed still wins",
+          w.cam.log[-2:] == [("recall", 7, "secs", 8), ("recall", 4, 30)] and w.cfg["preset_recall_secs"] == 8 and w.cfg["preset_speed_default"] is None, w.cam.log[-2:])
+    w._refresh_presets()
+    check("time mode shows again after a refresh", w.pmode.currentData() == "time" and not w.ptime.isHidden() and w.pspeed.isHidden())
     w._set_preset_speed(4, None)
-    w.pspeed_saved.toggle()  # click() ignores a disabled rail
-    check("ticking Camera's speed clears the default", w.cfg["preset_speed_default"] is None)
+    pick("saved")
+    check("Camera's saved speed clears the default speed and time", w.cfg["preset_speed_default"] is None and w.cfg["preset_recall_secs"] is None)
     w.cam = Cam()
     w._set_preset_speed(6, 50)
     w.preset(6)

@@ -35,6 +35,7 @@ DEFAULT_CONFIG = {
     "preset_names": {},  # "3": "Pulpit"; the camera's own names show when there is none
     "preset_speeds": {},  # "3": 40; recall speed in camera units (Canon API), else the camera's saved speed
     "preset_speed_default": None,  # recall speed for presets without their own; None = the camera's saved speed
+    "preset_recall_secs": None,  # Canon API: presets without their own speed arrive in this many seconds; beats the default speed
     "monitor_ndi": "",  # NDI source shown in the Program monitor window
     "picture": {},  # camera -> last picture values sent
     "looks": {},  # name -> picture values

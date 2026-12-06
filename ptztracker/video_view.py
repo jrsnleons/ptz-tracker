@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 
 from .stage import angle_to_pixel, pixel_to_angle
 from .tracking import TrackSettings
-from . import anim
+from . import anim, motion
 from .widgets import ACTIVE, AMBER, GROUND, INK, INK3, MONO_FONT, OFF, OK, ON_ACTIVE, ON_AMBER, RAISED, RED, TILE, UI_FONT, VIDEO, WARN_FILL, tint
 
 log = logging.getLogger("ptztracker")
@@ -328,10 +328,11 @@ class VideoView(QWidget):
 
     def _joystick(self, e):
         """Drag toward where the camera should look; farther from the press point = faster. Squared, like the phone
-        remote's joystick, so short drags give fine control."""
+        remote's joystick, so short drags give fine control. A near-level drag pans only (motion.axis_lock)."""
         reach = max(self.width(), self.height()) * 0.3
         d = e.position() - self._press
-        x, y = float(np.clip(d.x() / reach, -1, 1)), float(np.clip(-d.y() / reach, -1, 1))
+        dx, dy = motion.axis_lock(d.x(), -d.y())
+        x, y = float(np.clip(dx / reach, -1, 1)), float(np.clip(dy / reach, -1, 1))
         return x * abs(x), y * abs(y)
 
     def _paint_arrow(self, p, a, b):

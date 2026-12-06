@@ -102,7 +102,7 @@ QPushButton#primary:focus {{ border: 2px solid {INK3}; }}
 QPushButton#primary:hover {{ background: {ACTIVE_HOVER}; }}
 QPushButton#store {{ background: transparent; border: 1px dashed {OFF}; color: {INK2}; }}
 QPushButton#store:checked {{ background: {AMBER}; border: 1px solid {AMBER}; color: {ON_AMBER}; font-weight: 700; }}
-QPushButton#preset {{ background: {RAISED}; border: 0; border-radius: 12px; font-size: 13px; font-weight: 600; padding: 4px 2px; min-height: 44px; max-height: 44px; color: {INK}; }}
+QPushButton#preset {{ background: {RAISED}; border: 0; border-radius: 12px; font-size: 13px; font-weight: 600; padding: 6px 6px; min-height: 52px; max-height: 52px; color: {INK}; }}
 QPushButton#preset:hover {{ background: {HOVER}; }}
 QPushButton#preset[named="false"] {{ background: transparent; border: 1px solid {LINE}; color: {INK3}; font-weight: 400; }}
 QPushButton#preset[named="false"]:hover {{ background: {RAISED}; color: {INK}; }}

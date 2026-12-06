@@ -67,6 +67,7 @@ def main():
     old = keys.Binds({"speed_down": ["Z"], "speed_up": ["C"], "focus_once": ["K"]})
     check("... a key the user moved focus once to stays", old.map()[code("K")] == "focus_once")
 
+    check("picture keys exist, unbound by default", all(keys.Binds().keys[a] == [None, None] for a in ("gain_down", "gain_up", "metering_next", "kelvin_down", "kelvin_up")))
     # resolving key presses
     b = keys.Binds()
     shift_1 = b.resolve(int(Qt.Key_Exclam), shift=True)

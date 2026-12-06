@@ -49,7 +49,7 @@ from .stage import StageBounds, StageSettings, pixel_to_angle
 from .tracking import TrackSettings
 from .config import load_config, save_config
 from .video_view import VideoView
-from .picture_panel import CanonPicturePanel
+from .picture_panel import CONTROLS as PIC_CONTROLS, CanonPicturePanel
 from .update_ui import UpdateMixin
 from .widgets import DIM, GROUND, INK2, LINE, MOD, AMBER, OK, RED, Dial, line_icon, Disclosure, check_address, dial, KeyButton, STYLE, Switch, TrackButton, dark_palette, dot_icon, hold_button, label, nofocus, resource_path, section, set_flag, setting, slider, stat, tile
 from .worker import TrackerWorker
@@ -536,7 +536,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         h = QHBoxLayout(bar)
         h.setContentsMargins(6, 6, 6, 6)
         h.setSpacing(6)
-        rel = nofocus(QPushButton())
+        rel = self.release_btn = nofocus(QPushButton())
+        rel.setEnabled(False)  # only while someone is locked: with no target it has nothing to release
         rel.setIcon(line_icon("x", INK2))
         rel.setAccessibleName("Release target")
         rel.setObjectName("round")
@@ -555,7 +556,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         h.addWidget(stop)
 
         def relabel():
-            rel.setToolTip(f"Release: stop following this person so another can be picked ({self.binds.short('release')})")
+            rel.setToolTip(f"Release: stop following this person so another can be picked; tracking stays on. Works while someone is locked ({self.binds.short('release')})")
             self.track_btn.set_key(self.binds.short("track"))
             k = self.binds.short("stop")
             stop.setText(f" Stop  {k}".rstrip())
@@ -600,6 +601,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.track_btn.set_looking(state == "Looking")
         if state != self._target_shown:
             self._target_shown = state
+            self.release_btn.setEnabled(state in ("Locked", "Lost"))
             self.stat_target.setText(state)
             set_flag(self.stat_target, "live", state == "Locked")
             set_flag(self.stat_target, "warn", state in ("Lost", "Looking"))
@@ -801,12 +803,18 @@ class MainWindow(UpdateMixin, QMainWindow):
         h = QVBoxLayout(self.pspeed_box)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(6)
-        self.pspeed_saved = nofocus(Switch("Recall at the camera's saved speed"))
-        self.pspeed_saved.setToolTip("Recall presets at the speed saved with them, or turn off to use the slider")
+        # as Canon's camera app: recall at the speed saved with the preset, at a set speed, or arriving in a set time
+        self.pmode = QComboBox()
+        self.pmode.setFocusPolicy(Qt.NoFocus)
+        for text, mode in (("Recall at the camera's saved speed", "saved"), ("Recall at this speed", "speed"), ("Recall in this many seconds", "time")):
+            self.pmode.addItem(text, mode)
+        self.pmode.setToolTip("How presets without their own speed are recalled. A preset's own speed (right-click it) always wins.")
         self.pspeed = slider(1, 100, 100, lambda _v: self._pspeed_changed(), scale=1, fmt=lambda x: f"{x:g}")
-        h.addWidget(self.pspeed_saved)
+        self.ptime = slider(2, 99, 5, lambda _v: self._pspeed_changed(), scale=1, fmt=lambda x: f"{x:g} s")
+        h.addWidget(self.pmode)
         h.addWidget(self.pspeed)
-        self.pspeed_saved.toggled.connect(lambda _on: self._pspeed_changed())
+        h.addWidget(self.ptime)
+        self.pmode.activated.connect(lambda _i: self._pspeed_changed())
         v.addWidget(self.pspeed_box)
         self._on_binds(self._refresh_presets)
         return f
@@ -821,29 +829,42 @@ class MainWindow(UpdateMixin, QMainWindow):
             return None
         return self.cfg["preset_speeds"].get(str(n)) or self.cfg["preset_speed_default"]
 
+    def preset_secs(self, n):
+        """Seconds preset n's recall should take ("Recall in this many seconds"), or None. Its own speed wins."""
+        if "preset_speed" not in self._caps() or self.cfg["preset_speeds"].get(str(n)):
+            return None
+        return self.cfg["preset_recall_secs"]
+
     def _pspeed_changed(self):
-        saved = self.pspeed_saved.isChecked()
-        self.pspeed.setEnabled(not saved)
-        self.cfg["preset_speed_default"] = None if saved else int(self.pspeed.slider.value())
+        mode = self.pmode.currentData()
+        self.pspeed.setVisible(mode == "speed")
+        self.ptime.setVisible(mode == "time")
+        self.cfg["preset_speed_default"] = int(self.pspeed.slider.value()) if mode == "speed" else None
+        self.cfg["preset_recall_secs"] = int(self.ptime.slider.value()) if mode == "time" else None
 
     def _refresh_presets(self):
         if not hasattr(self, "preset_btns"):
             return
         self.pspeed_box.setVisible("preset_speed" in self._caps())
         lo, hi = canon_http.num(self.canon_info, "p.ptzspeed.min", 1), canon_http.num(self.canon_info, "p.ptzspeed.max", 100)
-        d = self.cfg["preset_speed_default"]
+        tlo = max(1, round(canon_http.num(self.canon_info, "p.ptztime.min", 2000) / 1000))
+        thi = max(tlo, round(canon_http.num(self.canon_info, "p.ptztime.max", 99000) / 1000))
+        d, secs = self.cfg["preset_speed_default"], self.cfg["preset_recall_secs"]
+        mode = "time" if secs else "speed" if d else "saved"
         for w, f in ((self.pspeed.slider, lambda w: (w.setRange(int(lo), int(hi)), w.setValue(int(d) if d else int(hi)))),
-                     (self.pspeed_saved, lambda w: w.setChecked(not d))):
+                     (self.ptime.slider, lambda w: (w.setRange(tlo, thi), w.setValue(int(secs) if secs else 5))),
+                     (self.pmode, lambda w: w.setCurrentIndex(w.findData(mode)))):
             w.blockSignals(True)  # showing the saved value must not write it back
             f(w)
             w.blockSignals(False)
-        self.pspeed.setEnabled(bool(d))
+        self.pspeed.setVisible(mode == "speed")
+        self.ptime.setVisible(mode == "time")
         stage_n = self.stage.home_preset
         for i, b in enumerate(self.preset_btns):
             n = i + 1
             own = self.preset_name(n)
             name = own or ("Stage" if n == stage_n else "")  # the stage slot keeps its amber border either way
-            short = b.fontMetrics().elidedText(name, Qt.ElideRight, max(40, b.width() - 8))
+            short = b.fontMetrics().elidedText(name, Qt.ElideRight, max(40, b.width() - 16))  # 6 px padding a side + slack
             b.setText(f"{n}{' ' if getattr(self, '_rail_compact', False) else chr(10)}{short}" if name else str(n))
             # every slot is clickable; only the number keys follow the bank, so the other bank is not greyed out
             set_flag(b, "named", bool(name))
@@ -928,11 +949,13 @@ class MainWindow(UpdateMixin, QMainWindow):
         else:
             self.set_tracking(False)
             self._manual_reset()
-            sp = self.preset_speed(n)
+            sp, secs = self.preset_speed(n), self.preset_secs(n)
             if slow and "preset_speed" in self._caps():  # director move on air: Canon arrives in the set time
                 self.cam.recall_preset(n, secs=(self.director and self.director.glide_secs) or self.cfg["director"]["glide_secs"])
             elif slow:  # shortcut: other backends have no timed move, so just a slow speed
                 self.cam.recall_preset(n, speed=0.1)
+            elif secs:
+                self.cam.recall_preset(n, secs=secs)
             else:
                 self.cam.recall_preset(n, speed=sp) if sp else self.cam.recall_preset(n)
             name = self.preset_name(n)
@@ -1061,8 +1084,8 @@ class MainWindow(UpdateMixin, QMainWindow):
             self.view.toast(f"Pan / tilt speed {self.pt_step}")
 
     def step_zoom_speed(self, direction, toast=True):
-        """Zoom slower / faster: 10 % down or up (1-100 %)."""
-        self.set_speeds(zoom=self.zoom_speed + 0.1 * direction)
+        """Zoom slower / faster: 5 % down or up (1-100 %), snapped to the 5 % marks."""
+        self.set_speeds(zoom=motion.zoom_step(self.zoom_speed, direction))
         if toast:
             self.view.toast(f"Zoom speed {round(self.zoom_speed * 100)} %")
 
@@ -1725,7 +1748,17 @@ class MainWindow(UpdateMixin, QMainWindow):
             "zoom_faster": lambda: self.step_zoom_speed(1),
             "bank": self.toggle_bank,
             "director_toggle": self.director_btn.toggle,
+            "gain_down": lambda: self._pic_step("me.gain", -1),
+            "gain_up": lambda: self._pic_step("me.gain", 1),
+            "metering_next": lambda: self._pic_step("me.photometry", 1),
+            "kelvin_down": lambda: self._pic_step("wb.kelvin", -1),
+            "kelvin_up": lambda: self._pic_step("wb.kelvin", 1),
         }
+
+    def _pic_step(self, key, direction):
+        """Picture shortcut keys: step a control of the rail's Picture panel (Canon API only) and say what it is now."""
+        text = self.pic_panel.step(key, direction)
+        self.view.toast(text or f"{PIC_CONTROLS[key][0]}: not offered by this camera connection")
 
     def _fit_rail(self):
         """A short window (e.g. 125 % scaling on a 1080p screen) gets one-line presets, smaller dials and tighter gaps, so the

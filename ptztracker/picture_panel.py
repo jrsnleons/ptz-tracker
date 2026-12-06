@@ -46,6 +46,8 @@ CONTROLS = {
     "ac": ("Sharpness", str),
     "blacklevel": ("Black level", str),
     "knee": ("Knee", str),
+    # image stabilizer: the CR-N300 reports c.1.is.list = off,on1,on2 (its web page: Off / On / Powered IS)
+    "is": ("Image stabilizer", lambda v: {"off": "Off", "on1": "On", "on2": "Powered IS"}.get(v, _word(v))),
 }
 
 # value key -> its mode key. AUTO: the mode is an Auto tick box (or "auto" is one of the value's own choices).
@@ -87,6 +89,7 @@ class CanonPicturePanel(QWidget):
         self.api = None  # canon_http.CanonAPI
         self._shape = None
         self._rows = {}  # key -> show(value from the camera)
+        self._steps = {}  # key -> combo, or (slider, raw, step): what the shortcut keys move
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(8)
@@ -123,7 +126,7 @@ class CanonPicturePanel(QWidget):
     def _build(self, avail):
         for w in self.grid_box.findChildren(QWidget):
             w.deleteLater()
-        self._rows = {}
+        self._rows, self._steps = {}, {}
         merged = {PARTNER[k] for k in PARTNER if k in avail and PARTNER[k] in avail}  # mode keys shown on their value's row
         r = 0
         for key in (k for k in avail if k not in merged):
@@ -177,6 +180,7 @@ class CanonPicturePanel(QWidget):
             w.addItem(_text(fmt, c), c)
         w.activated.connect(lambda i: self._send(key, w.itemData(i)))
         self.grid.addWidget(w, r, col, 1, span)
+        self._steps[key] = w
 
         def show(v):
             i = w.findData(v)
@@ -222,6 +226,7 @@ class CanonPicturePanel(QWidget):
         def raw(i):
             return choices[i] if choices is not None else i
 
+        self._steps[key] = (s, raw, 1 if choices is not None else STEPPED.get(key, 1))
         # connected after setRange, so the range clamping the start value never sends anything
         s.valueChanged.connect(lambda i: (val.setText(_text(fmt, raw(i))), self._send(key, raw(i))))
 
@@ -243,6 +248,26 @@ class CanonPicturePanel(QWidget):
             val.setText(_text(fmt, raw(i)))
 
         return s, show, raw
+
+    def step(self, key, direction):
+        """Shortcut keys: a slider (gain, colour temperature) one step down / up, or a drop-down (light metering) to its
+        next choice. Returns the text to show, or None when the camera has no such control."""
+        w = self._steps.get(key)
+        if w is None:
+            return None
+        title, fmt = CONTROLS[key]
+        if isinstance(w, QComboBox):
+            if not w.count():
+                return None
+            i = (w.currentIndex() + direction) % w.count()
+            w.setCurrentIndex(i)
+            self._send(key, w.itemData(i))
+            return f"{title}: {w.itemText(i)}"
+        s, raw, step = w
+        if not s.isEnabled():
+            return f"{title} is on Auto"
+        s.setValue(s.value() + direction * step)  # valueChanged sends it
+        return f"{title}: {_text(fmt, raw(s.value()))}"
 
     def _send(self, key, value):
         if self.api is not None:

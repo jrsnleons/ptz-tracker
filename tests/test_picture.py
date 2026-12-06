@@ -237,6 +237,21 @@ def panel_checks():
     iris_box.click()
     check("ticking iris Auto sends its mode key", api.sent[-1] == ("me.diaphragm.mode", "auto"), api.sent)
 
+    # shortcut keys: gain / colour temperature step, light metering cycles; missing controls say so
+    p.update_state({**info, "c.1.me.gain": "30"})  # the camera echoes the manual gain back
+    check("gain key steps one choice", p.step("me.gain", 1) == "Gain: 6 dB" and api.sent[-1] == ("me.gain", "60"), api.sent[-1])
+    check("colour temp key steps 100 K", p.step("wb.kelvin", -1) == "Color temp: 3900 K" and api.sent[-1] == ("wb.kelvin", 3900), api.sent[-1])
+    check("no metering on this camera: None", p.step("me.photometry", 1) is None)
+    p.update_state({**info, "c.1.me.photometry": "center", "c.1.me.photometry.list": "center,spotlight,backlight", "c.1.me.gain": "auto"})
+    check("metering key cycles to the next mode", p.step("me.photometry", 1) == "Light metering: Spotlight" and api.sent[-1] == ("me.photometry", "spotlight"), api.sent[-1])
+    check("... and wraps around", [p.step("me.photometry", 1) for _ in range(2)][-1] == "Light metering: Center")
+    check("gain on Auto is not stepped", p.step("me.gain", 1) == "Gain is on Auto")
+    p.update_state({**info, "c.1.is": "on2", "c.1.is.list": "off,on1,on2"})  # as the CR-N300 reports it
+    stab = next((c for c in p.grid_box.findChildren(QComboBox) if c.findData("on2") >= 0), None)
+    check("image stabilizer shows with the camera's names", stab is not None and [stab.itemText(i) for i in range(3)] == ["Off", "On", "Powered IS"] and stab.currentText() == "Powered IS")
+    stab.activated.emit(0)
+    check("picking Off sends it", api.sent[-1] == ("is", "off"), api.sent[-1])
+
 
 def window_checks():
     import time
