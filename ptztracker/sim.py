@@ -163,6 +163,9 @@ class Engine:
             elif act == "preset":
                 self.moving_until, self.moving_to = now + self.RECALL_SECS, n
                 self.log(now, f"PTZ moves to {self.name(n)} off air")
+            elif act == "zoomout":
+                self.moving_until = now + n
+                self.log(now, f"PTZ zooms out slowly on air ({n} s)")
             else:
                 secs = self.d.glide_secs or self.cfg["director"]["glide_secs"]
                 self.moving_until, self.moving_to = now + secs, n
@@ -332,7 +335,7 @@ def run(folder, media=None, port=49163):
             self.slides.clear()
             raw = self.snap.presentations[uuid].get("presentation", self.snap.presentations[uuid])
             colors = {g.get("name"): g.get("color") or {} for g in raw.get("groups", [])}
-            for i, (_gi, group, text) in enumerate(director.flatten(got[1])):
+            for i, (_gi, group, text, _key) in enumerate(director.flatten(got[1])):
                 line = text.strip().splitlines()[0] if text.strip() else ""
                 it = QListWidgetItem(f"{i + 1}. {group}\n{line[:40]}")
                 if i < len(origins) and (img := self.snap.thumb(uuid, origins[i])):

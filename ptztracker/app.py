@@ -137,6 +137,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.planner = None
         self.monitor = None
         self.dir_timer = QTimer(self, interval=100, timeout=self._director_tick)
+        self.zoom_out_end = QTimer(self, singleShot=True, timeout=lambda: self.cam.zoom(0))  # ends a director slow zoom out
+        self.gain_boost = self.gain_before = None  # planner gain on now (dB) / the camera's gain before it (raw)
         self.pp_slide.connect(self._pp_slide)
 
         self.detector = HeadDetector(default_model_path())
@@ -1824,6 +1826,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.planner.activateWindow()
 
     def set_director(self, on):
+        self._director_gain(None)
         self._director_stop()
         key = self.binds.short("director_toggle")
         if on:
@@ -1850,6 +1853,7 @@ class MainWindow(UpdateMixin, QMainWindow):
 
     def _director_stop(self):
         self.dir_timer.stop()
+        self.zoom_out_end.stop()
         self.director = None
         self.view.tally = None
         self.view.update()
@@ -1880,8 +1884,24 @@ class MainWindow(UpdateMixin, QMainWindow):
             return
         # uuid here is the plan key (with arrangement)
         shot = director.slide_cue(self.director, self.cfg["director_plans"], uuid, parts, index, prev, time.monotonic())
+        self._director_gain(director.slide_gain(self.cfg["director_plans"], uuid, parts, index))
         if shot is not None:
             self.statusBar().showMessage(f"Director: {name}, slide {index + 1} → {director.shot_name(shot, self.preset_name)}")
+
+    def _director_gain(self, db):
+        """Planner gain for this slide in dB (Canon API), or None: put back the gain the camera had before."""
+        if self.canon_api is None:
+            self.gain_boost = None
+            return
+        if db == self.gain_boost:
+            return
+        if self.gain_boost is None:
+            self.gain_before = self.poller.value("c.1.me.gain")
+        self.gain_boost = db
+        if db is not None:
+            self.canon_api.set("me.gain", int(db * 10))  # the camera counts gain in 0.1 dB
+        elif self.gain_before is not None:
+            self.canon_api.set("me.gain", self.gain_before)
 
     def _audio_start(self, name):
         dev = next((x for x in QMediaDevices.audioInputs() if x.description() == name), QMediaDevices.defaultAudioInput())
@@ -1931,8 +1951,14 @@ class MainWindow(UpdateMixin, QMainWindow):
         for act, n in d.tick(now, settled):
             if act == "cut":
                 gostream.cut_to(self.cfg["gostream_ip"], n)
+            elif act == "zoomout":
+                self.cam.zoom(-director.ZOOM_OUT_SPEED)
+                self.zoom_out_end.start(int(n * 1000))
             else:
+                self.zoom_out_end.stop()
                 self.preset(n, store=False, slow=act == "glide")
+                if self.gain_boost is not None and self.canon_api:  # the preset brings its stored exposure back
+                    self.canon_api.set("me.gain", int(self.gain_boost * 10))
         t = director.tally(d)
         if t != self.view.tally:
             self.view.tally = t

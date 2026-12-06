@@ -55,7 +55,10 @@ DEFAULT_CONFIG = {
         "propresenter": "",  # "host:port" of ProPresenter's network API; blank = audio only
         "glide_secs": 5,  # PTZ -> PTZ on air: seconds the camera takes to reach the next preset
     },
-    "director_plans": {},  # ProPresenter presentation uuid -> {"name", "parts": {group: shot}, "slides": {index: shot}}
+    # ProPresenter presentation uuid -> {"name", "parts": {"Chorus#2": shot}, "slides": {index: shot}, "secs",
+    # "part_secs", "slide_secs", "part_gain", "slide_gain"}. Part keys are per occurrence ("Interlude#2"); older plans
+    # keyed parts by name ("Interlude"), which still applies to every occurrence until the planner splits it.
+    "director_plans": {},
 }
 
 
