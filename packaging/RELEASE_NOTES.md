@@ -1,6 +1,23 @@
-## PTZ Tracker 1.5.3.2
+## PTZ Tracker 1.5.4
 
 ### What's new
+- **Canon API works without a camera login.** The camera only lets a login ask for control priority, so without one the app got no session and preset names and picture changes never reached the camera. It now falls back to a normal session, like the camera's own web page.
+- **Preset names go to the camera.** Storing a preset from the app saves its name on the camera too.
+- **Preset recall in seconds.** Presets without their own speed can recall at the camera's saved speed, at a set speed, or arriving in a set number of seconds, like Canon's app.
+- **Image stabilizer** (Off / On / Powered IS) in the Picture panel.
+- **New keys** for gain up / down, colour temperature up / down and the next light metering mode. They start unset; pick keys in *Settings → Shortcuts*.
+- **Zoom speed in 5 % steps**, preset names no longer clip, and dragging on the video has more room for a straight sideways pan.
+- **Release (✕)** is greyed out unless someone is being followed, and its tooltip says what it does.
+- **PTZ + Program** (top bar) shows the Program monitor beside the PTZ view, inside the main window.
+- **Planner: each part has its own shot,** even when a song repeats it (two *Interlude*s can use different presets). Old plans start every repeat with the shot it had.
+- **Planner: the PTZ gets there first.** While the wide shot is on air, the PTZ moves to the preset the next slide needs, so the cut is immediate. A cue to the preset the PTZ is already on does nothing.
+- **Planner: right plan at a song change.** The director no longer falls back to the suggested shots (Wide, preset 1) on the first slides of a new song.
+- **Planner: slow zoom out** from one preset, without using a second preset, and **gain per slide** (e.g. 12 dB on a dark slide, put back afterwards).
+- **Planner: shot lists show the presets stored on the camera** (1–100), not just 1–20, and the white row highlight is gone.
+- **Export training data** (*Files* in the planner): every slide with its song, part, text and the shot used, as a `.jsonl` file.
+- **Update checks on Windows** use Windows' own certificate check, so a fresh PC can reach GitHub's download server.
+
+### In 1.5.3.2
 - **Picture panel sliders are easier to drag.** Gain, colour temperature and sharpness now have a full-width slider on their own row, and the − / + buttons show their symbols again.
 
 ### In 1.5.3.1
