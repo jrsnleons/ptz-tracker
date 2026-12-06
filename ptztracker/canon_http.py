@@ -148,7 +148,12 @@ class CanonClient:
         if time.monotonic() < self._open_after:
             return
         try:
-            d = parse(self._get("open", {"s.priority": 40}))
+            try:
+                d = parse(self._get("open", {"s.priority": 40}))
+            except urllib.error.HTTPError as e:
+                if e.code != 401:
+                    raise
+                d = parse(self._get("open"))  # the CR-N300 lets only a login ask for priority > 0; a guest still controls
             self.sid = d.get("s") or None
             log.info("Canon session %s (control: %s)", "open" if self.sid else "refused", d.get("s.authority.control", "?"))
             self.session_error = None if self.sid else "the camera refused control"

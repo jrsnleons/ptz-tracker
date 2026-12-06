@@ -37,6 +37,7 @@ class Camera(http.server.BaseHTTPRequestHandler):
     ports = set()  # client ports seen: one per TCP connection
     auth = None  # "basic" / "digest": open and control need a login, as on the real camera (info doesn't)
     auth_seen = []  # Authorization headers received on open / control
+    guest = False  # like the CR-N300: open without a priority works without a login
 
     def do_GET(self):
         Camera.ports.add(self.client_address[1])
@@ -44,7 +45,8 @@ class Camera(http.server.BaseHTTPRequestHandler):
         path = u.path.split("/-wvhttp-01-/", 1)[-1]
         q = dict(urllib.parse.parse_qsl(u.query))
         Camera.requests.append((path, q))
-        if Camera.auth and path in ("open", "control"):
+        guest = Camera.guest and (path == "control" or q.get("s.priority", "0") == "0")
+        if Camera.auth and path in ("open", "control") and not guest:
             got = self.headers.get("Authorization", "")
             Camera.auth_seen.append(got)
             if not got.lower().startswith(Camera.auth):
@@ -202,10 +204,21 @@ def main():
     for v in (0.2, 0.4, 0.6, 0.8):
         cam3.pan_tilt(v, 0)
         time.sleep(0.15)
-    check("a refused session isn't retried before every command", len(sent("open")) == 1, len(sent("open")))
+    check("a refused session isn't retried before every command", len(sent("open")) == 2, sent("open"))  # priority 40, then guest
     check("and the status says the login is missing", "login" in cam3.status(), cam3.status())
     c3.close()
-    Camera.auth = None
+    time.sleep(0.4)
+
+    Camera.guest = True  # the real CR-N300: priority needs a login, a guest session doesn't
+    Camera.requests.clear()
+    c4 = ch.CanonClient(host, interval=0.05)
+    ch.CanonAPI(c4).pan_tilt(0.5, 0)
+    check("no login: falls back to a guest session and the command gets through", wait(lambda: any(q.get("pan") == "right" for q in sent())), sent())
+    check("the guest open asks for no priority", sent("open")[-1:] == [{}], sent("open"))
+    check("and the session is open, with no login error", wait(lambda: c4.sid == "abc123" and not c4.session_error), (c4.sid, c4.session_error))
+    c4.close()
+    time.sleep(0.4)
+    Camera.auth, Camera.guest = None, False
     srv.shutdown()
 
     print("all passed" if ok else "SOME FAILED")
