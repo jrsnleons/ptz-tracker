@@ -40,7 +40,12 @@ from . import director, pp_snapshot, sim
 from .config import save_config
 from .widgets import AMBER, INK, RAISED, EmptyHint, check_address, label, section
 
-PRESETS = range(1, 21)
+PRESET_COUNT = 100  # the CR-N300's presets; an unstored one has an empty name
+
+
+def stored_presets(preset_name):
+    """Preset numbers stored on the camera (they have a name); 1-20 while the camera's list is not known."""
+    return [n for n in range(1, PRESET_COUNT + 1) if preset_name(n)] or list(range(1, 21))
 
 
 def read_plans(path):
@@ -223,7 +228,7 @@ class PlannerWindow(QWidget):
         if first:
             c.addItem(first, None)
         c.addItem("Wide", "wide")
-        for n in PRESETS:
+        for n in stored_presets(self.preset_name):
             c.addItem(director.shot_name(n, self.preset_name), n)
         for m in self._moves():
             c.addItem(director.shot_name(m, self.preset_name), m)
@@ -238,7 +243,7 @@ class PlannerWindow(QWidget):
     def _select(self, c, shot):
         """Pick `shot` in combo c, adding a move this combo has not got yet."""
         i = c.findData(shot) if shot is not None else 0
-        if i < 0 and (director.parse_move(shot) or director.parse_zoom(shot)):
+        if i < 0 and (isinstance(shot, int) or director.parse_move(shot) or director.parse_zoom(shot)):  # e.g. a preset no longer stored
             i = c.count() - 2  # before Hold
             c.insertItem(i, director.shot_name(shot, self.preset_name), shot)
         c.setCurrentIndex(max(0, i))
@@ -264,7 +269,7 @@ class PlannerWindow(QWidget):
         then = QComboBox()
         then.addItems(["Move to a preset", "Slow zoom out"])
         spins = []
-        for text, lo, hi, val in (("From preset", 1, 20, 1), ("Then", 0, 0, 0), ("To preset", 1, 20, 2), ("Over", 2, 99, 20)):
+        for text, lo, hi, val in (("From preset", 1, PRESET_COUNT, 1), ("Then", 0, 0, 0), ("To preset", 1, PRESET_COUNT, 2), ("Over", 2, 99, 20)):
             if text == "Then":
                 form.addRow(text, then)
                 continue
