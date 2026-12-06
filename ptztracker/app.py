@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QScrollBar,
     QSpinBox,
+    QSplitter,
     QStackedWidget,
     QTabWidget,
     QVBoxLayout,
@@ -190,7 +191,10 @@ class MainWindow(UpdateMixin, QMainWindow):
         left = QVBoxLayout()
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(0)
-        left.addWidget(video, 1)
+        self.splitter = QSplitter(Qt.Horizontal)  # Program monitor docks left of the PTZ view
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.addWidget(video)
+        left.addWidget(self.splitter, 1)
         left.addLayout(bar)
 
         self.rail = self._rail()
@@ -234,6 +238,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.status_timer.start()
         if self.finder:
             QTimer.singleShot(1500, self._refresh_ndi)
+            self.dock_btn.setChecked(self.cfg["monitor_docked"])
         if not os.environ.get("PTZ_NO_UPDATE_CHECK"):
             QTimer.singleShot(10_000, self._auto_check)  # not at launch, so it never slows startup
             QTimer(self, interval=6 * 3600 * 1000, timeout=self._auto_check).start()
@@ -300,6 +305,13 @@ class MainWindow(UpdateMixin, QMainWindow):
         mon.setToolTip("Watch a second NDI source (e.g. the program feed) in its own window")
         mon.clicked.connect(self.open_monitor)
         mon.setEnabled(bool(self.finder))
+        self.dock_btn = nofocus(QPushButton("PTZ + Program"))
+        self.dock_btn.setObjectName("seg")
+        self.dock_btn.setCheckable(True)
+        self.dock_btn.setToolTip("Show the Program monitor beside the PTZ view, inside this window")
+        self.dock_btn.toggled.connect(self.set_monitor_docked)
+        self.dock_btn.setEnabled(bool(self.finder))
+        nh.addWidget(self.dock_btn)
         nh.addWidget(mon)
         plan = nofocus(QPushButton("Planner"))
         plan.setObjectName("seg")
@@ -1850,11 +1862,40 @@ class MainWindow(UpdateMixin, QMainWindow):
         return True
 
     # ---------------- auto director
-    def open_monitor(self):
+    def _monitor(self):
         if self.monitor is None or not self.monitor.isVisible():
-            self.monitor = MonitorWindow(self.cfg)
-        self.monitor.show()
-        self.monitor.raise_()
+            self.monitor = MonitorWindow(self.cfg, self.finder)
+        return self.monitor
+
+    def open_monitor(self):
+        """Program monitor in its own window; a docked one moves out, keeping its feed."""
+        self.dock_btn.blockSignals(True)
+        self.dock_btn.setChecked(False)
+        self.dock_btn.blockSignals(False)
+        self.cfg["monitor_docked"] = False
+        m = self._monitor()
+        if not m.isWindow():
+            m.setParent(None)
+            m.setWindowFlags(Qt.Window)
+            m.layout().setContentsMargins(11, 11, 11, 11)
+            m.resize(480, 300)
+        m.show()
+        m.raise_()
+
+    def set_monitor_docked(self, on):
+        self.cfg["monitor_docked"] = on
+        if on:
+            m = self._monitor()
+            m.setWindowFlags(Qt.Widget)
+            m.layout().setContentsMargins(16, 16, 0, 8)  # lines up with the PTZ view
+            self.splitter.insertWidget(0, m)
+            m.show()
+            total = sum(self.splitter.sizes()) or 1000
+            self.splitter.setSizes([total * 2 // 5, total - total * 2 // 5])
+        elif self.monitor is not None and not self.monitor.isWindow():
+            self.monitor.close()
+            self.monitor.setParent(None)
+            self.monitor = None
 
     def open_planner(self):
         if self.planner is None:

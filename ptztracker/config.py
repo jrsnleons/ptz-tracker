@@ -37,6 +37,7 @@ DEFAULT_CONFIG = {
     "preset_speed_default": None,  # recall speed for presets without their own; None = the camera's saved speed
     "preset_recall_secs": None,  # Canon API: presets without their own speed arrive in this many seconds; beats the default speed
     "monitor_ndi": "",  # NDI source shown in the Program monitor window
+    "monitor_docked": False,  # Program monitor sits left of the PTZ view (PTZ + Program)
     "picture": {},  # camera -> last picture values sent
     "looks": {},  # name -> picture values
     "update_auto": True,
