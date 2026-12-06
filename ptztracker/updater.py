@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -121,16 +122,26 @@ def verify_sha256(path, expected):
     return bool(expected) and sha256_file(path) == expected.lower()
 
 
+def ssl_context():
+    """The OS's own certificate check where truststore is installed (the Windows build), else Python's default.
+    Python on Windows only trusts roots already cached in the store, so a fresh PC can fail GitHub's download host."""
+    try:
+        import truststore
+    except ImportError:
+        return None
+    return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+
 def fetch_latest(url=LATEST_URL, timeout=10):
     req = urllib.request.Request(url, headers={"User-Agent": "PTZ-Tracker-updater"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as r:
         return parse_latest(r.read(1 << 20))
 
 
 def download(url, dest, progress=None, timeout=20):
     """Downloads to dest, calling progress(fraction 0..1) as it goes."""
     req = urllib.request.Request(url, headers={"User-Agent": "PTZ-Tracker-updater"})
-    with urllib.request.urlopen(req, timeout=timeout) as r, open(dest, "wb") as f:
+    with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as r, open(dest, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0)
         got = 0
         while True:
