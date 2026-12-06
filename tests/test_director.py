@@ -117,7 +117,6 @@ def state_machine():
     d.on_air, d.last_switch = "wide", -10.0
     d.cue("14>15/20", 0.0)
     check("move: start preset off air", d.tick(0.0) == [("preset", 14)])
-    d.tick(0.5, settled=False)
     a = d.tick(1.5, settled=True)
     check("move: cut, then glide to the end", a == [("cut", 3), ("glide", 15)] and d.glide_secs == 20, a)
     check("move: on air is the move, tally live", d.on_air == "14>15/20" and director.tally(d) == "live")
@@ -295,7 +294,6 @@ def planner_notes():
     d.on_air, d.last_switch = "wide", -10.0
     d.cue("7~15", 0.0)
     check("zoom out from wide: preset off air", d.tick(0.0) == [("preset", 7)])
-    d.tick(0.5, settled=False)
     check("then cut and zoom out", d.tick(1.5, settled=True) == [("cut", 3), ("zoomout", 15)])
 
     # live service notes
@@ -303,15 +301,7 @@ def planner_notes():
     d.on_air, d.last_switch = "wide", -10.0
     d.cue(4, 0.0)
     check("recall", d.tick(0.0) == [("preset", 4)])
-    check("still before the move starts is not arrived", d.tick(1.2, settled=True) == [] and d.tick(2.0, settled=True) == [])
-    d.tick(2.2, settled=False)
-    check("cut once it has moved and stopped", d.tick(3.0, settled=True) == [("cut", 3)])
-    d = Director(2, 3, DEFAULTS)
-    d.on_air, d.last_switch = "wide", -10.0
-    d.cue(4, 0.0)
-    d.tick(0.0)
-    check("recalled but never moved (already there): cut after NO_MOTION",
-          d.tick(1.5, settled=True) == [] and d.tick(2.6, settled=True) == [("cut", 3)])
+    check("cut once the readout is still, without waiting for the whole move", d.tick(1.2, settled=True) == [("cut", 3)])
 
     d = Director(2, 3, DEFAULTS)
     d.on_air, d.last_switch = "wide", -10.0

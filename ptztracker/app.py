@@ -1980,7 +1980,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         now = time.monotonic()
         if self.audio_cues and (kind := self.audio_cues.poll()):
             d.audio_cue(kind, now)
-        settled = self.poller.settled(1.0) if self.poller else None  # still for 1 s: the move is over
+        settled = self.poller.settled(0.6) if self.poller else None
         for act, n in d.tick(now, settled):
             if act == "cut":
                 gostream.cut_to(self.cfg["gostream_ip"], n)

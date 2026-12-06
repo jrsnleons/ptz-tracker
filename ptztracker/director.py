@@ -23,7 +23,6 @@ MIN_GAP = 4.0  # seconds between switches, so a fast slide operator can't make i
 AUDIO_AFTER_PP = 30.0  # audio cues are ignored while ProPresenter is driving (a slide change this recently)
 MOVE_START = 1.0  # after a preset recall, wait this long before trusting "settled" (camera may not have started)
 NO_POLLER_SETTLE = 3.0  # without camera position readings, assume a recall is done after this
-NO_MOTION = 2.5  # after a recall, readings that never showed motion for this long: the PTZ was already there
 MIX_TIME = 1.5  # the GoStream AUTO dissolve; the PTZ stays still until it is fully off program
 ZOOM_OUT_SPEED = 0.01  # zoom speed of a "14~20" slow zoom out: the camera's slowest
 
@@ -262,7 +261,6 @@ class Director:
         self.last_pp = -1e9
         self.want = None
         self.want_secs = self.glide_secs = None  # PTZ -> PTZ move time asked for / of the last glide (None = global)
-        self.seen_moving = False  # position readings showed the camera moving since the last recall
         self.preroll = None  # preset the next slide's PTZ shot starts on: recalled early while the wide is on program
 
     def cue(self, shot, now, source="propresenter", secs=None, next_shot=None):
@@ -289,8 +287,6 @@ class Director:
     def tick(self, now, settled=None):
         """settled: camera position unchanged lately (None = no readings, go by time). Returns actions to send:
         ("cut", input), ("preset", n) off air, ("glide", n) slow on air, ("zoomout", secs) slow zoom out on air."""
-        if settled is False and now > self.moved_at:
-            self.seen_moving = True
         acts = self._tick(now, settled)
         if not acts and self.want is None and self.preroll is not None and self.preroll != self.ptz_at \
                 and self.on_air == "wide" and now - self.last_switch >= MIX_TIME:  # fmt: skip
@@ -330,10 +326,7 @@ class Director:
                 acts.append(self._recall(start, now))
             return acts
         waited = now - self.moved_at
-        # cut only once the move is really over: readings showed it moving and now still (a recall can take a moment
-        # to start, and "still" before it starts is not "arrived"), or never moved at all for NO_MOTION (already there)
-        done = waited >= NO_POLLER_SETTLE if settled is None else settled and (self.seen_moving or waited >= NO_MOTION)
-        if gap_ok and waited >= MOVE_START and done:
+        if gap_ok and waited >= MOVE_START and (settled if settled is not None else waited >= NO_POLLER_SETTLE):
             acts.append(self._cut(want, now))
             if mv:  # on air at the start preset: glide to the end preset
                 self._recall(mv[1], now)
@@ -351,7 +344,7 @@ class Director:
         return ("cut", self.wide_input if shot == "wide" else self.ptz_input)
 
     def _recall(self, n, now):
-        self.ptz_at, self.moved_at, self.seen_moving = n, now, False
+        self.ptz_at, self.moved_at = n, now
         return ("preset", n)
 
 
