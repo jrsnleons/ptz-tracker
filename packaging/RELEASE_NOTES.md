@@ -1,6 +1,9 @@
-## PTZ Tracker 1.5.3.1
+## PTZ Tracker 1.5.3.2
 
 ### What's new
+- **Picture panel sliders are easier to drag.** Gain, colour temperature and sharpness now have a full-width slider on their own row, and the − / + buttons show their symbols again.
+
+### In 1.5.3.1
 - **Linux build.** `PTZ-Tracker-x86_64.AppImage` runs on Fedora, Ubuntu and other distros (glibc 2.35+). Make it executable and run it; it adds itself to the app menu and updates itself like the Mac and Windows apps.
 - **New look.** Warmer booth colours, speed dials for pan/tilt and zoom, short animations, and a tidier planner and Settings.
 - **Keys let go when the window loses focus.** A camera move held on the keyboard stops if you click into another app, instead of carrying on.

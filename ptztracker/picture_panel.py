@@ -125,8 +125,10 @@ class CanonPicturePanel(QWidget):
             w.deleteLater()
         self._rows = {}
         merged = {PARTNER[k] for k in PARTNER if k in avail and PARTNER[k] in avail}  # mode keys shown on their value's row
-        for r, key in enumerate(k for k in avail if k not in merged):
+        r = 0
+        for key in (k for k in avail if k not in merged):
             self._row(r, key, avail)
+            r += 2 if key in STEPPED else 1  # a stepped slider takes the row below too
 
     def _row(self, r, key, avail):
         a, (title, fmt) = avail[key], CONTROLS[key]
@@ -204,13 +206,15 @@ class CanonPicturePanel(QWidget):
             h.setSpacing(2)
             for sign, text in ((-1, "−"), (1, "+")):
                 b = nofocus(QPushButton(text))
-                b.setFixedSize(26, 26)
+                b.setFixedSize(30, 30)
+                b.setStyleSheet("padding: 0")  # the app's 11 px button padding clipped the glyph to a dot
                 b.setAutoRepeat(True)
                 b.clicked.connect(lambda _=False, d=sign * step: s.setValue(s.value() + d))
                 h.addWidget(b)
                 if sign < 0:
                     h.addWidget(s, 1)
-            self.grid.addWidget(box, r, col, 1, 3 - col)
+            # own full-width row below: next to Auto / mode and the buttons, the slider was too short to drag
+            self.grid.addWidget(box, r + 1, 0, 1, 4)
         else:
             self.grid.addWidget(s, r, col, 1, 3 - col)
         self.grid.addWidget(val, r, 3)
