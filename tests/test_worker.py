@@ -125,6 +125,20 @@ def main():
     print(("PASS" if zoom_ok else "FAIL") + f"  resume zoom eases in at the capped speed ({z_in}) and stops when there ({z_done})")
     ok &= zoom_ok
 
+    # idle detection: tracking off -> a few detections a second, not one per frame
+    w.tracking_enabled, w.homing = False, None
+    w._last_det_t, w._last_det_shape = 100.0, (1080, 1920, 3)
+    shp = (1080, 1920, 3)
+    idle_skip = not w._needs_detect(100.05, None, shp)
+    idle_due = w._needs_detect(100.0 + 0.25, None, shp)
+    click_now = w._needs_detect(100.05, (10, 10), shp)
+    w.tracking_enabled = True
+    track_now = w._needs_detect(100.05, None, shp)
+    w.tracking_enabled = False
+    rate_ok = idle_skip and idle_due and click_now and track_now
+    print(("PASS" if rate_ok else "FAIL") + "  idle detection is throttled; tracking and clicks always detect")
+    ok &= rate_ok
+
     w.stop()
     print("all passed" if ok else "SOME FAILED")
     sys.exit(0 if ok else 1)

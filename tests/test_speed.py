@@ -74,6 +74,7 @@ def main():
     check("scale never drops under 15 %", motion.zoom_scale(3, 60) == motion.MIN_ZOOM_SCALE)
     check("no readout = no scaling", motion.zoom_scale(None, 60) == 1.0 and motion.zoom_scale(30, 0) == 1.0)
     check("zoom steps snap to 5 % marks", [motion.zoom_step(v, d) for v, d in ((0.5, 1), (0.07, 1), (0.07, -1), (0.05, -1), (1.0, 1))] == [0.55, 0.1, 0.05, 0.01, 1.0])
+    check("zoom steps of 10 % snap to 10 % marks", [motion.zoom_step(v, d, 10) for v, d in ((0.5, 1), (0.07, 1), (0.55, -1))] == [0.6, 0.1, 0.5])
     check("a near-level drag pans only", motion.axis_lock(100, 40) == (100, 0.0) and motion.axis_lock(-100, -45) == (-100, 0.0))
     check("a steeper drag moves both, a near-vertical one tilts only", motion.axis_lock(100, 60) == (100, 60) and motion.axis_lock(20, 100) == (0.0, 100))
     check("speed floor keeps crawl moving", motion.floor_speed(0.001) == motion.MIN_SPEED and motion.floor_speed(-0.001) == -motion.MIN_SPEED and motion.floor_speed(0) == 0)
@@ -125,6 +126,19 @@ def window_checks():
         w.step_speed(1)
     check("faster stops at 16 and leaves zoom alone", w.pt_step == 16 and w.pan_speed == 1.0 and w.zoom_speed == 0.5)
     check("toast text appears on the video", w.view._toast[0] == "Pan / tilt speed 16", w.view._toast)
+    w.pt_inc_spin.setValue(3)
+    w.set_speeds(step=8)
+    w.step_speed(1)
+    check("pan / tilt keys step by the set increment", w.pt_step == 11 and w.cfg["pt_step_inc"] == 3, w.pt_step)
+    w.zoom_inc_spin.setValue(10)
+    w.step_zoom_speed(1)
+    check("zoom keys step by the set increment", abs(w.zoom_speed - 0.6) < 1e-9 and w.cfg["zoom_step_inc"] == 10, w.zoom_speed)
+    w.cfg["pt_step_inc"], w.cfg["zoom_step_inc"] = "junk", 0
+    w.step_speed(-1)
+    w.step_zoom_speed(-1)
+    check("a bad increment in the config falls back / clamps", w.pt_step == 10 and abs(w.zoom_speed - 0.59) < 1e-9, (w.pt_step, w.zoom_speed))
+    w.cfg["pt_step_inc"], w.cfg["zoom_step_inc"] = 1, 5
+    w.set_speeds(zoom=0.5)
 
     w.set_speeds(step=8)
     w.manual_press("k", 1, 0)

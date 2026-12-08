@@ -65,3 +65,30 @@ def onnx_providers():
 
     have = set(ort.get_available_providers())
     return [p for p in wanted if p in have] or ["CPUExecutionProvider"]
+
+
+def preload_ndi_hx_decoder():
+    """Linux: makes NDI|HX (H.264/HEVC) decoding work with the FFmpeg 7 build placed beside libndi.
+
+    libndi dlopens libavcodec.so.61 from its own folder, but libavcodec then looks for its libavutil.so.59 only in
+    the system folders and fails. Loading libavutil from libndi's folder first satisfies that by name.
+    Returns the path loaded, or None (not Linux, or no decoder there). Never raises."""
+    if not IS_LINUX:
+        return None
+    import ctypes
+    import glob
+
+    try:
+        import cyndilib
+
+        pkgs = os.path.dirname(os.path.dirname(os.path.abspath(cyndilib.__file__)))
+        for d in sorted({os.path.dirname(p) for p in glob.glob(os.path.join(pkgs, "**", "libndi*.so*"), recursive=True)}):
+            util = os.path.join(d, "libavutil.so.59")
+            if os.path.exists(util) and os.path.exists(os.path.join(d, "libavcodec.so.61")):
+                ctypes.CDLL(util, mode=ctypes.RTLD_GLOBAL)
+                return util
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).warning("could not load the NDI|HX decoder", exc_info=True)
+    return None

@@ -45,10 +45,16 @@ def clean_speed(v):
     return _num(v, 0.01)
 
 
-def zoom_step(v, direction):
-    """Zoom speed one 5 % mark down or up (0.07 up -> 0.10), kept inside 0.01..1."""
-    x = round(v * 20, 6)  # 0.55 * 20 is 11.000000000000002
-    return clean_speed(((math.floor(x) + 1) if direction > 0 else (math.ceil(x) - 1)) / 20)
+def clean_inc(v, default, hi):
+    """A speed-key increment from the config: a whole number 1..hi, else the default."""
+    return min(hi, max(1, v)) if isinstance(v, int) and not isinstance(v, bool) else default
+
+
+def zoom_step(v, direction, pct=5):
+    """Zoom speed one pct % mark down or up (5 %: 0.07 up -> 0.10), kept inside 0.01..1."""
+    marks = 100 / pct
+    x = round(v * marks, 6)  # 0.55 * 20 is 11.000000000000002
+    return clean_speed(((math.floor(x) + 1) if direction > 0 else (math.ceil(x) - 1)) / marks)
 
 
 H_LOCK = 0.47  # tan(25°): a drag within 25° of level pans only

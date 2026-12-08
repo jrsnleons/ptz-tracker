@@ -15,4 +15,12 @@ if [ ! -x .venv/bin/python ]; then
     exit 1
   fi
 fi
+# Linux: NDI|HX video (the camera's H.264) needs FFmpeg 7's libavcodec next to libndi; built once, then kept in the venv
+if [ "$(uname -s)" = Linux ]; then
+  # cyndilib carries libndi twice (cyndilib.libs/ is the one it loads); put the decoder beside every copy
+  missing=$(find .venv -name 'libndi*.so*' -exec dirname {} \; | sort -u | while read -r d; do [ -e "$d/libavcodec.so.61" ] || echo "$d"; done)
+  if [ -n "$missing" ]; then
+    packaging/linux/ffmpeg_ndi.sh $missing || echo "Without it, NDI|HX cameras show 'Video decoder not found'."
+  fi
+fi
 exec .venv/bin/python -m ptztracker "$@"

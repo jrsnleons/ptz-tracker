@@ -9,6 +9,10 @@ TOOL_VERSION=1.9.1
 TOOL="build/appimagetool-$TOOL_VERSION-x86_64.AppImage"
 
 "$PY" -m PyInstaller --noconfirm --clean --distpath dist --workpath build packaging/ptz_tracker_linux.spec
+# NDI|HX (the camera's H.264) needs FFmpeg 7's libavcodec next to libndi; newer distros ship a newer one
+ndi_dirs=$(find dist/ptz-tracker/_internal -name 'libndi*.so*' -exec dirname {} \; | sort -u)
+[ -n "$ndi_dirs" ] || { echo "libndi not found in the build"; exit 1; }
+packaging/linux/ffmpeg_ndi.sh $ndi_dirs
 
 APPDIR=build/AppDir
 rm -rf "$APPDIR"

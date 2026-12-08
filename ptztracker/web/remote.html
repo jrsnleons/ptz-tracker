@@ -52,6 +52,10 @@ header { flex: none; height: 52px; padding: 0 16px; padding-top: env(safe-area-i
 .grow { flex: 1; }
 #latency { font: 500 13px var(--mono); color: var(--ink2); white-space: nowrap; }
 #peers { font-size: 13px; color: var(--ink2); padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; white-space: nowrap; }
+#lease { flex: none; display: flex; align-items: center; gap: 12px; background: #2A2724; padding: 8px 12px 8px 16px; font-size: 14px; font-weight: 600; border-bottom: 1px solid var(--line); }
+#lease[hidden] { display: none; }
+#lease span { flex: 1; }
+#takeBtn { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 0; background: var(--active); color: var(--on-active); font-size: 15px; font-weight: 700; }
 #banner { flex: none; background: #3A2A10; color: var(--amber); font-size: 14px; font-weight: 600; text-align: center; padding: 8px 12px; }
 
 main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); overflow-y: auto; }
@@ -182,6 +186,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
     <span id="peers"></span>
   </header>
   <div id="banner" hidden></div>
+  <div id="lease" hidden><span id="leaseText"></span><button type="button" id="takeBtn">Take control</button></div>
 
   <main>
     <div class="col left">
@@ -365,6 +370,7 @@ document.addEventListener("touchmove", e => { if (e.touches.length > 1) e.preven
     else if (m.t === "state") { state = m; render(); }
     else if (m.t === "ov") pendingOv = m;
     else if (m.t === "toast") toast(m.text);
+    else if (m.t === "lease") { $("lease").hidden = !!m.you; $("leaseText").textContent = (m.driver || "The PC") + " is driving"; }
   }
   function toast(text) {
     const el = $("toast");
@@ -375,6 +381,7 @@ document.addEventListener("touchmove", e => { if (e.touches.length > 1) e.preven
   }
 
   // ---------------------------------------------------------------- state -> UI
+  $("takeBtn").addEventListener("click", () => act("take"));
   const presetsEl = $("presets");
   for (let i = 0; i < 10; i++) {
     const b = document.createElement("button");

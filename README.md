@@ -46,6 +46,8 @@ Build one yourself with `PYTHON=.venv/bin/python packaging/build_linux.sh` (need
 2. `./run.sh`: the first run creates `.venv` and installs `requirements.txt` (NDI comes inside `cyndilib`, no SDK install needed).
 3. Optional: `packaging/linux/install-desktop.sh` adds *PTZ Tracker* to the KDE app menu (with its icon) pointing at this folder. The AppImage leaves this entry alone; delete it if you switch to the AppImage.
 
+**NDI|HX decoder.** The CR-N300 sends NDI|HX (H.264). On Linux the NDI runtime decodes it with FFmpeg 7's `libavcodec.so.61`, which new distros no longer ship (Fedora 45 has FFmpeg 9), so the video shows NDI's *Video decoder not found* card. `packaging/linux/ffmpeg_ndi.sh` builds a small LGPL FFmpeg 7.1 with only the H.264 / HEVC / AAC decoders (signature checked against FFmpeg's release key) and puts it next to `libndi`. The AppImage has it built in; from source, `./run.sh` builds it once on first run (needs `sudo dnf install gcc make nasm gnupg2`, about a minute).
+
 Settings are in `~/.config/PTZ Tracker/config.json`, logs in `~/.local/state/PTZ Tracker/`. Copy `config.json` over from `%APPDATA%\PTZ Tracker\` on the Windows PC to keep presets, keys and plans. NDI discovery needs `avahi-daemon` running (it is by default) and firewalld letting mDNS and TCP 5960-5990 through; the Workstation/KDE zone does. If the camera still isn't listed, connect once with *Camera IP* filled in. Detection runs on the CPU (`onnxruntime`); with an NVIDIA card, `onnxruntime-gpu` in the venv adds CUDA.
 
 ## Run
@@ -81,6 +83,21 @@ The window is the video with a bar floating at its bottom (**✕** release · **
 ### Remote control (tablet / phone)
 *Settings → Remote → Allow phones and tablets to control the camera* starts a small web server on port 8765 (only while the app is open). On the tablet, scan the QR code, or open the address shown (`http://<PC address>:8765`) and enter the PIN. Each device pairs once and keeps a token; *New PIN* changes the PIN for new devices, *Forget all paired devices* unpairs everyone. The page is `ptztracker/web/remote.html` (plain HTML/JS, no build step); the server is `ptztracker/remote.py` (aiohttp on its own thread) and the window glue is `ptztracker/remote_ui.py`. Every remote button calls the same window method as the keyboard. Held controls (joystick, zoom, focus) repeat every 100 ms and the PC lets go of any that stay quiet for 300 ms, or when the device disconnects. Settings live under `"remote"` in `config.json`.
 
+#### Who drives (one at a time)
+The PC drives the camera until a phone takes over: the remote shows *This PC is driving* with a **Take control** button. Once a phone has control, any key or click in the PTZ Tracker window takes it straight back (the phone gets *The PC took control*), and a phone that disconnects hands control back to the PC. Only the driver can move the camera; **Stop camera works from every device, always.**
+
+#### From outside the church network (Tailscale)
+The remote only listens on the local network. To use it from anywhere (home, mobile data), put the PC and your phone on the same [Tailscale](https://tailscale.com) account; nothing is opened to the internet and the church router needs no changes.
+
+1. On the church PC: install Tailscale, sign in, and in the Tailscale admin console turn off *key expiry* for this PC so it doesn't drop off after 180 days. Set Tailscale to start with Windows (it does by default).
+2. On your phone: install the Tailscale app and sign in with the same account (or a user invited to it).
+3. In PTZ Tracker, *Settings → Remote* now shows a second address under *From anywhere (Tailscale)*, `http://100.x.y.z:8765`. Open it on the phone with Tailscale connected and pair with the PIN as usual. The QR code is still the local Wi-Fi address.
+4. If the phone can't connect on Windows: the Tailscale adapter may be classed as a Public network, so allow PTZ Tracker through the firewall on Public networks too, or set the Tailscale network to Private.
+
+Optional, for an HTTPS address (lets the page keep the phone screen awake): on the PC run `tailscale serve --bg 8765` (Administrator console on Windows) and open the `https://<pc-name>.<tailnet>.ts.net` address it prints. Don't use `tailscale funnel`: that makes the page public.
+
+Off-network, held controls go through mobile data: a lag spike over 300 ms makes the PC stop the camera until the next repeat arrives, and the video preview uses data. PTZ Tracker must be open on the PC.
+
 ### Keys
 Every key can be changed in *Settings → Shortcuts* (click a key, press the new one; Esc cancels, Backspace clears; a key already in use moves to the new action). Each action holds two keys. Defaults:
 
@@ -93,11 +110,12 @@ Every key can be changed in *Settings → Shortcuts* (click a key, press the new
 | | Zoom speed slower `F` · faster `G` |
 | | Recall preset `1`–`9`, `0` · store with `Shift` + the key |
 | | GoStream AUTO `F1` · Auto director on/off `F2` |
+| | Mark a chapter `F3` · Mark the sermon start `F4` |
 
 `⌘,` / `Ctrl+,` opens Settings and isn't rebindable. Keys are saved as `"keys"` in the config; missing entries fall back to the defaults, so old configs keep working. Go to stage shot, Focus once and Next preset bank have no key by default (set one in Settings → Shortcuts). Binds from 1.4 lose their old F / G / B / Z / C defaults so the new speed keys can have them; keys you chose yourself are kept.
 
 ### Speed
-The Manual card has two dot meters (click or drag a dot), as in Canon's camera app: *Pan / tilt* in 16 steps (default 8) and *Zoom* from 1 to 100 %. Over the Canon API they send exactly what Canon's app sends for the same numbers. `V` / `B` move pan/tilt one step down / up and `F` / `G` move zoom 10 % down / up (no wraparound), with a toast on the video; the remote has *Slower* / *Faster*. Configs from 1.4 start at the nearest step. Manual pan/tilt starts and stops at once (a tap moves only as long as the key is down), and diagonals are normalised. A stop that does not reach the camera is sent again. *Slow down pan/tilt when zoomed in* is Canon's zoom-linked speed: over the Canon API the camera does it, otherwise the app does it from the position readout. Tracking is not affected; Stop camera is instant.
+The Manual card has two dot meters (click or drag a dot), as in Canon's camera app: *Pan / tilt* in 16 steps (default 8) and *Zoom* from 1 to 100 %. Over the Canon API they send exactly what Canon's app sends for the same numbers. `V` / `B` move pan/tilt one step down / up and `F` / `G` move zoom 5 % down / up (no wraparound; set both increments in *Settings → Shortcuts*, saved as `"pt_step_inc"` and `"zoom_step_inc"`), with a toast on the video; the remote has *Slower* / *Faster*. Configs from 1.4 start at the nearest step. Manual pan/tilt starts and stops at once (a tap moves only as long as the key is down), and diagonals are normalised. A stop that does not reach the camera is sent again. *Slow down pan/tilt when zoomed in* is Canon's zoom-linked speed: over the Canon API the camera does it, otherwise the app does it from the position readout. Tracking is not affected; Stop camera is instant.
 
 ### Key layouts and Save
 *Settings → Shortcuts → Key layouts* saves the current keys under a name and switches between saved sets. *Save* at the bottom of Settings writes everything to disk without closing the window; *Done* saves and closes.
@@ -105,10 +123,19 @@ The Manual card has two dot meters (click or drag a dot), as in Canon's camera a
 ### Presets
 20 slots in a 5 × 4 grid. The number keys recall 1–10; `B` switches them to 11–20 (the grid dims the other bank). `Shift` + a number stores. With the Camera IP set the grid shows the camera's own preset names; right-click a slot to give it a name here instead (saved as `"preset_names"`). Over the Canon API, right-click → *Recall speed…* sets a speed for that preset (camera units, saved as `"preset_speeds"`, and sent with it when you store); without one, the camera recalls at the speed it saved with the preset. The stage-shot preset is marked *Stage* and asks before it is overwritten.
 
+Each slot shows a **picture of its shot**. Storing a preset takes one from the video; a preset with no picture gets one a few seconds after you recall it, once the camera has stopped there. Right-click → *Retake picture from the video* or *Clear picture* if the camera's preset was changed somewhere else. Pictures live in `preset-pictures/` next to `config.json`.
+
+### Preflight check
+**Check** (top bar) runs a list of green / amber / red checks before the service: camera connected, video frame rate, the Camera IP's position readout, head detection on the GPU, the stage shot, ProPresenter's API, the GoStream, the OBS tally and the phone remote. Network checks run in the background, so the window never freezes; *Check again* reruns them.
+
+### OBS tally
+*Settings → OBS* reads OBS's program from the streaming PC (OBS 28+: *Tools → WebSocket Server Settings → Enable*, then *Show Connect Info* for the address and password). Pick the OBS source that shows this PTZ; the list fills in once connected. While connected, the ring on the video is OBS's real program (red *ON AIR* when that source is visible on program, including inside nested scenes and groups) instead of the auto director's guess. It only reads: it never changes anything in OBS. It reconnects by itself if OBS restarts.
+
+### Chapters (sermon markers)
+**Chapters** (top bar) builds YouTube chapters for the service. `F4` marks the sermon, `F3` marks any other chapter (rename it in the window afterwards), and with a ProPresenter address set each new presentation (song titles) becomes a chapter by itself once the first mark is made. Times count from OBS's stream start when the OBS link knows it, else from *Stream started now*, else from the first mark. Marks closer than 10 s merge (the later title wins). *Copy for YouTube* puts the `00:00 Title` lines on the clipboard; they are also written to `chapters/<date>.txt` next to `config.json` after every mark, and the marks survive a restart. *New service* clears them; marks older than 12 hours are dropped at launch.
+
 ### Picture settings
 With the Camera IP set, the **Picture** section on the main window shows the camera's own picture settings (exposure, AE level, iris, gain, shutter, ND, white balance and colour temperature, sharpness, black level, knee: whichever the camera reports), starting from its current values and following changes made elsewhere. Changes go out live. Iris, gain, ND, shutter and colour temperature are sliders; iris, gain and ND have an *Auto* tick box, and shutter and colour temperature have their mode drop-down on the same row. Preset buttons show the camera's own preset names unless you rename them here. Click *Picture* to fold it away. The value scales come from Canon's app and are unconfirmed on the CR-N300.
-
-*Settings → Picture* is for NDI PTZ and VISCA, which can't read the picture back: exposure (auto with brightness, or manual iris / gain / shutter) and white balance (auto, indoor, outdoor, once, manual with red/blue), sent live while you drag (throttled to one update per 100 ms). *Save look…* stores a named set of values; *Reset camera to auto* returns exposure and white balance to auto. Sliders start from the last values sent (saved per camera in `"picture"`; looks in `"looks"`).
 
 ### Auto director (GoStream switching for worship)
 **Auto director** in the top bar (or `F2`) switches the GoStream on its own between the fixed wide camera and this PTZ. It only switches at musical moments: a new song part (verse → chorus → bridge…), a slow or instrumental part, or a solo. Press `F2` again and it stops at once; it sends nothing more and the switcher is yours. While it runs, a red ring and *ON AIR* on the video mean this camera is on program (moves are seen live); an amber ring and *PROGRAM ?* mean the director has not switched yet, so it may be. It does not see what you do on the GoStream panel, so turn it off before switching by hand.

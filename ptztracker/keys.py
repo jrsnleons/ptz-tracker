@@ -32,6 +32,8 @@ ACTIONS = [
     ("bank", "Next preset bank", PRESS, []),
     ("gostream_auto", "GoStream AUTO", PRESS, ["F1"]),
     ("director_toggle", "Auto director on / off", PRESS, ["F2"]),
+    ("chapter_mark", "Mark a chapter (sermon markers)", PRESS, ["F3"]),
+    ("sermon_mark", "Mark the sermon start", PRESS, ["F4"]),
     ("gain_down", "Gain down", PRESS, []),
     ("gain_up", "Gain up", PRESS, []),
     ("metering_next", "Light metering: next mode", PRESS, []),

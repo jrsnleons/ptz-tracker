@@ -9,7 +9,7 @@ import re
 import time
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QFrame,
@@ -764,3 +764,64 @@ class TrackButton(QPushButton):
         p.setFont(f)
         p.setPen(fg)
         p.drawText(QRectF(38, 0, r.width() - 38 - kw - 20, r.height()), Qt.AlignVCenter | Qt.AlignLeft, self.title)
+
+
+class PresetButton(QPushButton):
+    """A preset tile. With a picture it paints the shot filling the tile and the number / name on a dark band,
+    otherwise it is a plain styled QPushButton (STYLE #preset)."""
+
+    def __init__(self, text=""):
+        super().__init__(text)
+        self._pix = None
+        self._label = text
+        self._border = None
+
+    def set_picture(self, path):
+        pix = QPixmap(path) if path and os.path.isfile(path) else None
+        self._pix = pix if pix is not None and not pix.isNull() else None
+        self.update()
+
+    def has_picture(self):
+        return self._pix is not None
+
+    def set_label(self, text, border=None):
+        """The tile text, and an outline colour (stage slot) used while a picture shows."""
+        self._label, self._border = text, border
+        self.setText(text)
+
+    def paintEvent(self, e):
+        if self._pix is None:
+            return super().paintEvent(e)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        clip = QPainterPath()
+        clip.addRoundedRect(r, 12, 12)
+        p.setClipPath(clip)
+        # fill the tile, cropping the 16:9 shot to the tile's shape
+        scaled = self._pix.scaled(self.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+        p.drawPixmap(int((self.width() - scaled.width()) / 2), int((self.height() - scaled.height()) / 2), scaled)
+        on = bool(self.property("on"))
+        if self.underMouse() and not on:
+            p.fillRect(r, tint("#FFFFFF", 28))
+        lines = self._label.split("\n") if "\n" in self._label else [self._label]
+        band_h = min(self.height(), 20)
+        band = QRectF(r.left(), r.bottom() - band_h, r.width(), band_h)
+        p.fillRect(band, tint(ACTIVE if on else "#000000", 235 if on else 170))
+        if not self.isEnabled():
+            p.fillRect(r, tint(PANEL, 170))
+        p.setClipping(False)
+        p.setPen(QColor(ON_ACTIVE if on else INK) if self.isEnabled() else QColor(DIM))
+        f = self.font()
+        f.setPixelSize(12)
+        f.setWeight(QFont.DemiBold)
+        p.setFont(f)
+        p.drawText(band.adjusted(6, 0, -6, 0), Qt.AlignCenter, " ".join(lines))
+        edge = ACTIVE if on else self._border
+        if edge:
+            p.setPen(QPen(QColor(edge), 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 11, 11)
+        p.end()
+

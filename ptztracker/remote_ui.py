@@ -67,6 +67,8 @@ class RemoteControl(QObject):
         self.watch = rm.HoldWatchdog()
         self.watch_timer = QTimer(self, interval=50, timeout=self._check_holds)
         self.owner = {}  # "zoom"/"focus" -> client holding it, so one device letting go doesn't cancel another's
+        self.lease = rm.Lease()
+        self._nag_at = {}  # client -> last "take control first" toast
         self._sent = None
         self._frame_size = (0, 0)
         self.host = socket.gethostname().split(".")[0]
@@ -115,6 +117,7 @@ class RemoteControl(QObject):
             "clients": len(self.server.clients) if self.server else 0,
             "preview": rm.PREVIEW_FPS.get(self.cfg["preview"], 0) > 0,
             "allow_store": bool(self.cfg["allow_store"]),
+            "driver": self.lease.name,
         }
 
     def push_state(self, force=False):
@@ -124,6 +127,32 @@ class RemoteControl(QObject):
         if force or s != self._sent:
             self._sent = s
             self.server.broadcast_state(s)
+            self._send_lease()
+
+    def _send_lease(self):
+        """Tells each device whether it is the one driving (state is the same for all, so this goes one by one)."""
+        if not self.server:
+            return
+        for cid, _name, _active in self.server.client_list():
+            self.server.send(cid, {"t": "lease", "you": cid == self.lease.holder, "driver": self.lease.name})
+
+    def _client_name(self, cid):
+        for c, name, _ in (self.server.client_list() if self.server else []):
+            if c == cid:
+                return name or "a phone"
+        return "a phone"
+
+    def take_back(self):
+        """Input at the PC: control comes back here, and whatever the remote was holding is let go."""
+        was = self.lease.take(rm.PC, "")
+        if was is None:
+            return
+        self._release_everything()
+        if f"remote:{was}" in self.win.held:
+            self.win.manual_release(f"remote:{was}")
+        self.toast(was, "The PC took control")
+        self.win.statusBar().showMessage("Control is back on this PC")
+        self.push_state(force=True)
 
     def toast(self, cid, text):
         if self.server:
@@ -168,6 +197,23 @@ class RemoteControl(QObject):
     def on_command(self, cid, msg):
         w = self.win
         t = msg["t"]
+        if t == "act" and msg["a"] == "take":
+            name = self._client_name(cid)
+            was = self.lease.take(cid, name)
+            if was is not None:
+                self._release_everything()  # a held control from the PC or the other device must not keep running
+                if was != rm.PC:
+                    self.toast(was, f"{name} took control")
+                w.statusBar().showMessage(f"{name} is driving the camera. Press any key here to take it back.")
+                w.view.toast(f"{name} is driving")
+            self.push_state(force=True)
+            return
+        if not self.lease.allows(cid, msg):
+            now = time.monotonic()
+            if now - self._nag_at.get(cid, 0) > 2.0:
+                self._nag_at[cid] = now
+                self.toast(cid, f"{self.lease.name} is driving. Tap Take control first.")
+            return
         if t in rm.HOLD_KINDS and not self.watch_timer.isActive():
             self.watch_timer.start()
         if t == "joy":
@@ -250,6 +296,9 @@ class RemoteControl(QObject):
             self.watch_timer.stop()  # restarted by the next held control
 
     def on_left(self, cid):
+        if self.lease.drop(cid):
+            self.win.statusBar().showMessage("The remote left: control is back on this PC")
+            QTimer.singleShot(0, lambda: self.push_state(force=True))
         for _, kind in self.watch.drop(cid):
             self._let_go(cid, kind)
         for kind in ("zoom", "focus"):
@@ -287,11 +336,16 @@ class RemoteControl(QObject):
         self.enable_check = Switch("Allow phones and tablets to control the camera")
         self.enable_check.setChecked(self.cfg["enabled"])
         self.enable_check.toggled.connect(self.set_enabled)
-        left.addWidget(setting("Remote control", "Only on this network, while PTZ Tracker is open. Off until you turn it on.", self.enable_check))
+        left.addWidget(setting("Remote control", "Only on this network (or over Tailscale), while PTZ Tracker is open. Off until you turn it on.", self.enable_check))
 
         self.url_label = label("", "cardTitle")
         self.url_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         left.addWidget(setting("Open on the tablet", "Then Add to Home Screen to use it like an app. Same Wi-Fi as this PC.", self.url_label))
+
+        self.ts_label = label("", "cardTitle")
+        self.ts_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.ts_row = setting("From anywhere (Tailscale)", "On a phone signed in to the same Tailscale account, Wi-Fi or mobile data", self.ts_label)
+        left.addWidget(self.ts_row)
 
         pin_row = QWidget()
         pr = QHBoxLayout(pin_row)
@@ -355,6 +409,9 @@ class RemoteControl(QObject):
         on = bool(self.server and self.server.running)
         url = self.url()
         self.url_label.setText(url if on else "Turn on remote control first")
+        ts = rm.tailscale_ip() if on else None
+        self.ts_label.setText(f"http://{ts}:{self.cfg['port']}" if ts else "")
+        self.ts_row.setVisible(ts is not None)
         self.pin_label.setText(self.cfg["pin"])
         pm = qr_pixmap(f"{url}/#pin={self.cfg['pin']}", 200) if on else None
         self.qr.setPixmap(pm if pm else QPixmap())

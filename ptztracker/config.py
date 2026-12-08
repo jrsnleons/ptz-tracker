@@ -29,6 +29,8 @@ DEFAULT_CONFIG = {
     "visca_port": 52381,
     "visca_raw": False,
     "zoom_scaled_speed": True,  # slow pan/tilt down when zoomed in
+    "pt_step_inc": 1,  # Pan / tilt slower / faster keys move this many of the 16 steps
+    "zoom_step_inc": 5,  # Zoom slower / faster keys move the zoom speed this many %
     "keys": {},  # action -> [keys]; missing actions use keys.DEFAULTS
     "key_layouts": {},  # name -> saved "keys" dict
     "video_drive": True,  # drag on the video moves the camera (speed = drag length); a click off a head aims there
@@ -49,6 +51,8 @@ DEFAULT_CONFIG = {
     "tracking": asdict(TrackSettings()),
     "stage": asdict(StageSettings()),
     "remote": {},  # phone/tablet remote control; remote_ui.DEFAULTS fills it in
+    "chapters": {},  # sermon markers options; chapters_ui.DEFAULTS fills it in
+    "obs": {},  # OBS tally (address, password, PTZ source); obs_link.DEFAULTS fills it in
     "director": {
         "wide_input": 2,  # GoStream input of the fixed wide camera
         "ptz_input": 3,  # GoStream input of this PTZ

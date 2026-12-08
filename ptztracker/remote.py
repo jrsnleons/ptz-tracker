@@ -29,7 +29,7 @@ PIN_TRIES = 5  # wrong PINs in a row before pairing locks for PIN_LOCKOUT second
 PIN_LOCKOUT = 30.0
 PIN_LEN = 6  # 600 guesses an hour get past 4 digits in about 17 h; 6 digits take about 70 days
 HOLD_KINDS = ("joy", "zoom", "focus")
-ACTIONS = {"track", "release", "stop", "home", "stage_shot", "focus_once", "focus_auto", "speed", "auto_pick", "pick", "preset"}
+ACTIONS = {"take", "track", "release", "stop", "home", "stage_shot", "focus_once", "focus_auto", "speed", "auto_pick", "pick", "preset"}
 
 
 def new_pin():
@@ -46,6 +46,29 @@ def lan_ip():
         return "127.0.0.1"
     finally:
         s.close()
+
+
+def is_tailscale_ip(ip):
+    """True for an address in Tailscale's range, 100.64.0.0/10."""
+    try:
+        a, b = (int(p) for p in ip.split(".")[:2])
+    except (AttributeError, ValueError):
+        return False
+    return a == 100 and 64 <= b <= 127
+
+
+def tailscale_ip():
+    """This machine's Tailscale address, or None when Tailscale isn't running. Asks the OS which local address
+    would reach Tailscale's own resolver 100.100.100.100; no packet is sent."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("100.100.100.100", 1))
+        ip = s.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        s.close()
+    return ip if is_tailscale_ip(ip) else None
 
 
 def web_dir():
@@ -91,6 +114,45 @@ def clean_command(msg):
             out["n"], out["store"] = n, bool(msg.get("store"))
         return out
     return None
+
+
+PC = "pc"
+
+
+class Lease:
+    """Who drives the camera: the PC, or one remote device. The PC always wins: a remote takes control with its
+    Take control button, and any input at the PC takes it straight back. Stop works from every device, always."""
+
+    def __init__(self):
+        self.holder = PC
+        self.name = "this PC"
+
+    def allows(self, who, msg=None):
+        if who == self.holder:
+            return True
+        if msg is not None:
+            if msg.get("t") == "act" and msg.get("a") in ("stop", "take"):
+                return True
+            if msg.get("t") == "joy" and msg.get("x") == 0 and msg.get("y") == 0:
+                return True  # letting go is always fine
+            if msg.get("t") in ("zoom", "focus") and msg.get("d") == 0:
+                return True
+        return False
+
+    def take(self, who, name):
+        """Gives control to who. Returns the one who had it, or None if who already did."""
+        if who == self.holder:
+            return None
+        was = self.holder
+        self.holder, self.name = who, (name if who != PC else "this PC")
+        return was
+
+    def drop(self, who):
+        """who disconnected: control goes back to the PC. True if who had it."""
+        if who != PC and who == self.holder:
+            self.take(PC, "")
+            return True
+        return False
 
 
 class HoldWatchdog:

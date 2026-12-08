@@ -17,6 +17,7 @@ log = logging.getLogger("ptztracker")
 
 PERF_LOG = os.path.join(platform_paths.log_dir(), "perf.log")
 STALL_STOP = 0.5  # no new video for this long while tracking -> stop the camera
+IDLE_DETECT = 0.2  # tracking off and nothing to do: detect at most this often (s), reuse the last heads between
 
 
 class TrackerWorker(QThread):
@@ -58,6 +59,9 @@ class TrackerWorker(QThread):
         self.show_bounds = False  # draw the stage outline even while the stage feature is off (editing)
         self.gui_busy = False  # set while the GUI still has a frame to paint; newer ones are dropped
         self._err_at = 0.0
+        self._last_dets = np.zeros((0, 5), np.float32)
+        self._last_det_t = -1e9
+        self._last_det_shape = None
         self._perf = None
         try:
             os.makedirs(os.path.dirname(PERF_LOG), exist_ok=True)
@@ -176,6 +180,13 @@ class TrackerWorker(QThread):
             cam.stop()
             self.stage_event.emit("Video stalled — camera stopped until frames come back")
 
+    def _needs_detect(self, now, click, shape):
+        """Full-rate detection only while it can move the camera or a click needs fresh heads. Idle, it runs a few
+        times a second, which leaves the CPU/GPU to the streaming software."""
+        if self.tracking_enabled or self.homing is not None or click is not None or shape != self._last_det_shape:
+            return True
+        return now - self._last_det_t >= IDLE_DETECT
+
     def _log_perf(self, fps, det_ms, loop_ms, age_ms, dropped):
         if self._perf is None:
             return
@@ -217,15 +228,19 @@ class TrackerWorker(QThread):
                 h, w = frame.shape[:2]
                 now = time.monotonic()
                 t0 = time.perf_counter()
-                try:
-                    all_dets = self.detector.detect(frame)
-                except Exception as e:
-                    was = self.detector.provider
-                    if self.detector.use_cpu():
-                        self._report(f"Detection failed on {was}, switched to CPU")
-                    else:
-                        self._report(f"Detection error: {e}")
-                    all_dets = np.zeros((0, 5), np.float32)
+                if self._needs_detect(now, click, frame.shape):
+                    try:
+                        all_dets = self.detector.detect(frame)
+                    except Exception as e:
+                        was = self.detector.provider
+                        if self.detector.use_cpu():
+                            self._report(f"Detection failed on {was}, switched to CPU")
+                        else:
+                            self._report(f"Detection error: {e}")
+                        all_dets = np.zeros((0, 5), np.float32)
+                    self._last_dets, self._last_det_t, self._last_det_shape = all_dets, now, frame.shape
+                else:
+                    all_dets = self._last_dets  # idle: the heads from a moment ago are good enough to draw
                 t_det = time.perf_counter() - t0
                 centre_y = (all_dets[:, 1] + all_dets[:, 3]) / 2
                 dets = all_dets[centre_y <= self.settings.ignore_below * h]

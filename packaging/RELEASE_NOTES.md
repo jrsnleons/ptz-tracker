@@ -1,6 +1,11 @@
-## PTZ Tracker 1.5.4
+## PTZ Tracker 1.6.0
 
 ### What's new
+- **Picture controls stay put.** Over the Canon API, controls such as light metering no longer disappear a couple of seconds after connecting ("not offered by this camera connection").
+- **Choose how far the speed keys step.** *Settings → Shortcuts* sets how many steps Pan / tilt slower / faster move (default 1) and how many % Zoom slower / faster move (default 5).
+- **Settings → Picture is gone.** Use the Picture panel on the main window (Canon API).
+
+### In 1.5.4
 - **Canon API works without a camera login.** The camera only lets a login ask for control priority, so without one the app got no session and preset names and picture changes never reached the camera. It now falls back to a normal session, like the camera's own web page.
 - **Preset names go to the camera.** Storing a preset from the app saves its name on the camera too.
 - **Preset recall in seconds.** Presets without their own speed can recall at the camera's saved speed, at a set speed, or arriving in a set number of seconds, like Canon's app.

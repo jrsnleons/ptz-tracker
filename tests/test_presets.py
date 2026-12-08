@@ -216,6 +216,29 @@ def main():
     w.pspeed.slider.setValue(40)
     wheel = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
     check("the wheel is eaten over a slider", w.eventFilter(w.pspeed.slider, wheel) is True and w.pspeed.slider.value() == 40)
+    # preset pictures: storing takes one from the video; the tile paints it; clearing removes it
+    import numpy as np
+    from ptztracker import thumbs
+    w.cam = Cam()
+    w.store_mode = False
+    w._last_frame = np.full((1080, 1920, 3), 90, np.uint8)
+    w.preset(7, store=True)
+    check("storing a preset saves its picture", thumbs.has_thumb(7) and w.preset_btns[6].has_picture())
+    w.preset_btns[6].grab()  # paints the picture tile without error
+    w._clear_picture(7)
+    check("clearing a picture removes it", not thumbs.has_thumb(7) and not w.preset_btns[6].has_picture())
+    w._last_frame = None
+    w._take_picture(8)
+    check("no video, no picture", not thumbs.has_thumb(8))
+    w._last_frame = np.full((1080, 1920, 3), 90, np.uint8)
+    w._recalled = 9
+    w.poller = None
+    w._picture_after_recall(9)
+    check("a recall with no picture fills it once the camera is there", thumbs.has_thumb(9))
+    w._recalled = 3
+    w._picture_after_recall(11)
+    check("no picture if the camera has moved on", not thumbs.has_thumb(11))
+
     w.worker.stop()
     print("all passed" if ok else "SOME FAILED")
     sys.exit(0 if ok else 1)

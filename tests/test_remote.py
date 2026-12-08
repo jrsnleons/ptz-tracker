@@ -187,6 +187,32 @@ def test_window(app):
     w.cam = cam = Cam()
     r = w.remote
 
+    # driver lease: the PC drives until a remote takes control; Stop always works
+    r.on_command("c1", {"t": "act", "a": "preset", "n": 3, "store": False})
+    check("a remote can't move the camera before taking control", ("recall", 3) not in cam.log, cam.log)
+    r.on_command("c1", {"t": "act", "a": "stop"})
+    check("...but Stop always works", cam.log and cam.log[-1] == ("stop",), cam.log[-2:])
+    r.on_command("c1", {"t": "act", "a": "take"})
+    check("Take control hands it to that remote", r.lease.holder == "c1")
+    r.on_command("c2", {"t": "joy", "x": 1.0, "y": 0.0})
+    check("another remote is ignored", "remote:c2" not in w.held)
+    r.on_command("c2", {"t": "act", "a": "take"})
+    check("...until it takes control itself", r.lease.holder == "c2")
+    r.on_command("c2", {"t": "joy", "x": 1.0, "y": 0.0})
+    w._pc_input()
+    check("input on the PC takes it back and lets go of the remote's hold", r.lease.holder == "pc" and "remote:c2" not in w.held)
+    r.on_command("c2", {"t": "act", "a": "take"})
+    r.on_left("c2")
+    check("a driving remote that disconnects hands control back to the PC", r.lease.holder == "pc")
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    r.on_command("c1", {"t": "act", "a": "take"})
+    click = QMouseEvent(QEvent.MouseButtonPress, QPointF(5, 5), QPointF(5, 5), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    w.eventFilter(w.preset_btns[0], click)
+    check("a click in the PC window takes control back", r.lease.holder == "pc")
+    cam.log.clear()
+    r.on_command("c1", {"t": "act", "a": "take"})
+
     r.on_command("c1", {"t": "joy", "x": 1.0, "y": 0.0})
     pump(app, 0.15)
     check("joystick moves the camera and pauses tracking output", any(e[0] == "pt" and e[1] > 0 for e in cam.log) and w.worker.manual_active, cam.log[-3:])
@@ -203,6 +229,7 @@ def test_window(app):
     check("another device letting go doesn't stop this zoom", w.zoom_held == 1)
     r.on_left("c1")
     check("disconnecting stops its zoom", w.zoom_held == 0 and cam.log[-1] == ("zoom", 0))
+    r.on_command("c1", {"t": "act", "a": "take"})  # it reconnected
 
     r.on_command("c1", {"t": "focus", "d": -1})
     pump(app, 0.5)
