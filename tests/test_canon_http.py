@@ -38,6 +38,8 @@ class Camera(http.server.BaseHTTPRequestHandler):
     auth = None  # "basic" / "digest": open and control need a login, as on the real camera (info doesn't)
     auth_seen = []  # Authorization headers received on open / control
     guest = False  # like the CR-N300: open without a priority works without a login
+    diffs = False  # like the CR-N300: with a session, info after the first read sends only what changed
+    full_sent = set()  # sessions that have had their full info list
 
     def do_GET(self):
         Camera.ports.add(self.client_address[1])
@@ -59,6 +61,9 @@ class Camera(http.server.BaseHTTPRequestHandler):
             body = "s=abc123\ns.authority.control:=enabled\n"
         elif path == "info":
             items = q["item"].split(",") if "item" in q else INFO
+            if Camera.diffs and "s" in q and "item" not in q:
+                items = ["c.1.pan"] if q["s"] in Camera.full_sent else INFO
+                Camera.full_sent.add(q["s"])
             body = "".join(f"{k}:={INFO[k]}\n" for k in items if k in INFO)
         elif path == "control" and q.get("pan") == "stop" and Camera.fail_stops > 0:
             Camera.fail_stops -= 1  # a stop that doesn't get through
@@ -219,6 +224,20 @@ def main():
     c4.close()
     time.sleep(0.4)
     Camera.auth, Camera.guest = None, False
+
+    Camera.diffs = True
+    states5 = []
+    c5 = ch.CanonClient(host, interval=0.02, on_state=states5.append)
+    c5.FULL_EVERY = 0.05
+    ch.CanonAPI(c5).pan_tilt(0.5, 0)  # opens the session; later info reads are diffs
+    wait(lambda: c5.sid)
+    n = len(states5)
+    check("with a session the camera sends only changes, and the picture ranges stay",
+          wait(lambda: len(states5) > n + 3) and states5[-1].get("c.1.me.brightness.max") == "12"
+          and states5[-1].get("p.2.name.utf8") == "Choir", states5[-1] if states5 else None)  # fmt: skip
+    c5.close()
+    Camera.diffs = False
+    time.sleep(0.2)
     srv.shutdown()
 
     print("all passed" if ok else "SOME FAILED")

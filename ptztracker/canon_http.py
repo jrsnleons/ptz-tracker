@@ -180,7 +180,12 @@ class CanonClient:
             try:
                 now = time.monotonic()
                 if now >= next_full:
-                    full = self._info()
+                    # merge, don't replace: once a session is open, the CR-N300 answers info with only the items that
+                    # changed since the session's last read, so a plain replace dropped every .list / .min / .max range
+                    # and the picture panel lost its controls a couple of seconds after connecting
+                    new = self._info()
+                    with self._lock:
+                        full = {**self.state, **new}
                     if not any(k.startswith("p.") and k.endswith(".name.utf8") for k in full):
                         # shortcut: the plain list may leave the preset names (p.N.name.utf8, as RCCA reads them) out; ask for the
                         # preset items too. Drop once canon_probe shows the real list.
