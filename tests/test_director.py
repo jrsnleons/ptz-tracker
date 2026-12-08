@@ -315,7 +315,7 @@ def planner_notes():
     check("pre-roll after the dissolve", d.tick(21.6) == [("preset", 6)])
     seen = []
     d2 = Director(2, 3, DEFAULTS)
-    d2.cue = lambda shot, now, secs=None, next_shot=None: seen.append((shot, next_shot))
+    d2.cue = lambda shot, now, secs=None, next_shot=None, new_song=False: seen.append((shot, next_shot))
     director.slide_cue(d2, {}, "K", SONG, 1, 0, 0.0)
     check("slide cue tells the next slide's shot", seen == [(None, "wide")], seen)
 
@@ -325,6 +325,19 @@ def planner_notes():
     check("song change: asks again until the playlist item catches up", w._arrangement("S1") == "A1" and not answers)
     w.pp.live_arrangement = lambda uuid: None
     check("never catches up: no arrangement", w._arrangement("S1") == "")
+    w.plans = lambda: {"S1/A2": {}, "S2/A9": {}}
+    check("never catches up: the arrangement the song's plan was saved with", w._arrangement("S1") == "A2")
+
+    d = Director(2, 3, DEFAULTS)
+    d.on_air, d.ptz_at, d.last_switch = 4, 4, -10.0
+    d.cue(6, 0.0, new_song=True)
+    check("new song, PTZ on air: wide first, no on-air glide", d.tick(0.0) == [("cut", 2)])
+    check("then the preset off air", d.tick(2.0) == [("preset", 6)])
+    check("then cut to it", d.tick(4.0, settled=True) == [("cut", 3)])
+    d.cue(7, 10.0)
+    check("same song after that: glides on air again", d.tick(10.0) == [("glide", 7)])
+    d.cue(None, 20.0, new_song=True)
+    check("new song with no first shot, PTZ on air: goes wide", d.tick(20.0) == [("cut", 2)])
 
     from ptztracker.planner_ui import stored_presets
     check("shot lists: only stored presets", stored_presets({3: "Leader", 42: "WL"}.get) == [3, 42])

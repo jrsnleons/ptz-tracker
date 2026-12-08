@@ -85,6 +85,7 @@ class CanonClient:
         self.sid = None
         self.state = {}  # the camera's whole info list, as text
         self.history = collections.deque(maxlen=60)
+        self._pos = {}  # last c.1.pan/tilt/zoom seen
         self.error = None
         self._lock = threading.Lock()
         self._pending = {}  # group -> (path, params); newest wins
@@ -198,7 +199,8 @@ class CanonClient:
                     next_full = now + self.FULL_EVERY
                     if self.on_state:
                         self.on_state(dict(full))
-                d = self._info("c.1.pan,c.1.tilt,c.1.zoom")
+                # same merge: with a session open, a still camera leaves pan/tilt/zoom out of the reply
+                d = self._pos = {**self._pos, **self._info("c.1.pan,c.1.tilt,c.1.zoom")}
                 p = CamPos(int(d["c.1.pan"]) / 100, int(d["c.1.tilt"]) / 100, int(d["c.1.zoom"]) / 100, time.monotonic())
                 with self._lock:
                     self.history.append(p)

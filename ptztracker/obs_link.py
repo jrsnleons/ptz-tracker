@@ -1,4 +1,5 @@
-"""OBS tally: asks OBS (obs-websocket 5, built into OBS 28+) whether the PTZ camera's source is on program.
+"""OBS link: reads when OBS started streaming (obs-websocket 5, built into OBS 28+), so chapter times match the
+stream. (The on-air tally comes from the GoStream instead: OBS only sees the GoStream's mixed output.)
 
 Read only: it never changes anything in OBS. Runs its own asyncio loop on a thread and reconnects by itself, so a
 missing or restarting OBS never blocks the app. Callbacks run on that thread; the Qt side relays them with a signal.
@@ -14,14 +15,11 @@ import threading
 log = logging.getLogger("ptztracker.obs")
 
 DEFAULT_PORT = 4455
-DEFAULTS = {"enabled": False, "address": "", "password": "", "source": ""}
+DEFAULTS = {"enabled": False, "address": "", "password": ""}
 RETRY = 5.0  # seconds between connection attempts
-POLL = 5.0  # re-check the program scene this often too, in case an event was missed
-# events after which the program may have changed what it shows
-REFRESH_EVENTS = {
-    "CurrentProgramSceneChanged", "SceneItemEnableStateChanged", "SceneItemCreated", "SceneItemRemoved",
-    "InputNameChanged", "SceneNameChanged", "SceneListChanged",
-}
+POLL = 5.0  # re-read the stream status this often
+# events after which the stream / recording state changed
+REFRESH_EVENTS = {"StreamStateChanged", "RecordStateChanged"}
 
 
 def auth_string(password, salt, challenge):
@@ -43,40 +41,15 @@ def ws_url(address):
     return f"ws://{a}"
 
 
-async def source_visible(items_of, scene, target, is_group=False, depth=0, seen=None):
-    """True if source `target` is visible in `scene`, looking inside nested scenes and groups.
-    items_of(name, is_group) -> the scene's items (GetSceneItemList / GetGroupSceneItemList)."""
-    if depth > 8:
-        return False
-    seen = set() if seen is None else seen
-    if (scene, is_group) in seen:
-        return False
-    seen.add((scene, is_group))
-    for it in await items_of(scene, is_group) or []:
-        if not it.get("sceneItemEnabled", True):
-            continue
-        name = it.get("sourceName")
-        if name == target:
-            return True
-        group = bool(it.get("isGroup"))
-        if group or it.get("sourceType") == "OBS_SOURCE_TYPE_SCENE":
-            if await source_visible(items_of, name, target, group, depth + 1, seen):
-                return True
-    return False
-
-
 class OBSLink:
-    """on_status(connected: bool, detail: str); on_tally(on_program: bool | None, scene: str);
-    on_inputs([input names]) once connected, for the settings drop-down."""
+    """on_status(connected: bool, detail: str), from the link's thread. stream_start is read by the chapters."""
 
-    def __init__(self, address, password, source, on_status, on_tally, on_inputs=lambda names: None):
+    def __init__(self, address, password, on_status):
         self.url = ws_url(address)
         self.password = password or ""
-        self.source = source or ""
-        self.on_status, self.on_tally, self.on_inputs = on_status, on_tally, on_inputs
+        self.on_status = on_status
         self.connected = False
         self.detail = "Connecting…"
-        self.program = None
         self.stream_start = None  # wall-clock time OBS started streaming (or recording), while it is
         self._loop = None
         self._stop = None
@@ -97,11 +70,6 @@ class OBSLink:
         if self._thread:
             self._thread.join(2)
 
-    def set_source(self, name):
-        self.source = name or ""
-        if self._loop and self._kick:
-            self._loop.call_soon_threadsafe(self._kick.set)
-
     def _run(self):
         self._loop = asyncio.new_event_loop()
         try:
@@ -119,14 +87,6 @@ class OBSLink:
             except Exception:
                 log.exception("OBS status callback")
 
-    def _tally(self, on, scene):
-        if on != self.program:
-            self.program = on
-            try:
-                self.on_tally(on, scene)
-            except Exception:
-                log.exception("OBS tally callback")
-
     async def _main(self):
         import aiohttp
 
@@ -142,7 +102,7 @@ class OBSLink:
                     raise
                 except Exception as e:  # refused, timed out, closed: try again shortly
                     self._status(False, self._why(e))
-                self._tally(None, "")
+                self.stream_start = None
                 self._ws = None
                 try:
                     await asyncio.wait_for(self._stop.wait(), RETRY)
@@ -177,9 +137,7 @@ class OBSLink:
             reader.add_done_callback(self._fail_pending)
             try:
                 # the first request only answers once Identified; a wrong password closes the socket instead
-                inputs = await self._request("GetInputList", {})
-                names = [i.get("inputName") for i in (inputs or {}).get("inputs", []) if i.get("inputName")]
-                self.on_inputs(sorted(names, key=str.lower))
+                await self._request("GetVersion", {})
                 self._status(True, "Connected")
                 while not self._stop.is_set() and not ws.closed:
                     await self._refresh()
@@ -246,18 +204,8 @@ class OBSLink:
         return await asyncio.wait_for(f, timeout)
 
     async def _refresh(self):
+        import time
+
         await self._stream_time()
-        cur = await self._request("GetCurrentProgramScene", {})
-        scene = (cur or {}).get("sceneName") or (cur or {}).get("currentProgramSceneName") or ""
-        if not self.source:
-            self._status(True, f"Connected · program: {scene} · pick the PTZ source in Settings → OBS")
-            self._tally(None, scene)
-            return
-
-        async def items_of(name, group):
-            r = await self._request("GetGroupSceneItemList" if group else "GetSceneItemList", {"sceneName": name})
-            return (r or {}).get("sceneItems", [])
-
-        on = await source_visible(items_of, scene, self.source)
-        self._status(True, f"Program: {scene}" + (" · PTZ on air" if on else ""))
-        self._tally(on, scene)
+        when = time.strftime("%H:%M:%S", time.localtime(self.stream_start)) if self.stream_start else None
+        self._status(True, f"Connected · live since {when}" if when else "Connected · not streaming or recording")

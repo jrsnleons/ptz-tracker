@@ -1,6 +1,20 @@
-## PTZ Tracker 1.6.0
+## PTZ Tracker 1.6.1
 
 ### What's new
+- **ON AIR from the GoStream.** The red ring on the video now comes from the switcher itself: it shows whenever the PTZ's input is on program, also after a cut made by hand on the GoStream. If the switcher doesn't answer, the ring goes back to the auto director's guess. It only reads the switcher. Set it up in *Settings → Switcher* (switcher address and the PTZ's input).
+- **OBS is only for chapter times now.** OBS sees the GoStream's mixed picture, so it can't tell which camera is live. In *Settings → Switcher*, OBS only gives the moment the stream started, so chapters line up with the YouTube video. If you set an OBS source in 1.6.0, it is no longer used.
+- **Tidier top bar.** The buttons are in three groups: *PTZ + Program* and *Monitor*; *Check*, *Planner* and *Chapters*; then *Settings*.
+- **Cleaner Check and Chapters windows.** Check says when it last ran and dims the old results while it checks again. Chapters has one big *Mark chapter* button, and **F3** / **F4** also work while the Chapters window is in front.
+- **Planner: new song starts wide.** If the PTZ is on air when a new song begins, the director cuts to the wide shot first, so the move to the song's first PTZ shot isn't seen on the stream.
+- **Planner: right parts when ProPresenter doesn't say the arrangement.** The director uses the arrangement the song's plan was saved with.
+- **Canon API: position readout stays steady** while the camera is still.
+
+### In 1.6.0
+- **Preset pictures.** Each preset slot shows a picture of its shot. Storing a preset takes one; a preset without one gets it a few seconds after you recall it. Right-click a slot to retake or clear it.
+- **Check before the service.** *Check* (top bar) lists the camera, video, camera position readout, head detection, stage shot, ProPresenter, GoStream and phone remote in green, amber or red.
+- **Chapters (sermon markers).** **F4** marks the sermon, **F3** any other chapter, and each ProPresenter presentation (song titles) adds one by itself. *Copy for YouTube* gives the chapter list for the video description.
+- **One driver at a time.** A phone must tap *Take control* before it can move the camera, and any key or click on the PC takes control back. *Stop camera* works from every device, always.
+- **Less load while not tracking.** With tracking off, head detection runs a few times a second instead of on every frame, leaving more power for the stream.
 - **Picture controls stay put.** Over the Canon API, controls such as light metering no longer disappear a couple of seconds after connecting ("not offered by this camera connection").
 - **Choose how far the speed keys step.** *Settings → Shortcuts* sets how many steps Pan / tilt slower / faster move (default 1) and how many % Zoom slower / faster move (default 5).
 - **Settings → Picture is gone.** Use the Picture panel on the main window (Canon API).

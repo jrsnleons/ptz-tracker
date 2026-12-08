@@ -43,7 +43,7 @@ from . import anim, canon_http, director, gostream, keys, motion, platform_paths
 from .monitor_ui import MonitorWindow
 from .planner_ui import PlannerWindow
 from .remote_ui import RemoteControl
-from .obs_ui import OBSControl
+from .switcher_ui import SwitcherLinks
 from .chapters_ui import ChaptersControl
 from . import ptz as ptzmod
 from .detector import HeadDetector, default_model_path
@@ -163,7 +163,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.update_progress.connect(self._update_progress)
         self.update_ready.connect(self._update_ready)
         self.remote = RemoteControl(self)
-        self.obs = OBSControl(self)
+        self.links = SwitcherLinks(self)
         self.chapters = ChaptersControl(self)
         self.settings_dialog = self._settings_dialog()  # builds the camera options the connect card refers to
 
@@ -246,7 +246,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.statusBar().showMessage(f"Detector ready on {self.detector.provider.replace('ExecutionProvider', '')}")
         if self.cfg["remote"]["enabled"]:
             self.remote.start()
-        self.obs.start()
+        self.links.start()
         QApplication.instance().installEventFilter(self)
 
     def _status(self, msg):
@@ -297,46 +297,40 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.director_btn.toggled.connect(self.set_director)
         h.addWidget(self.director_btn)
         h.addSpacing(14)
-        nav = QFrame()
-        nav.setObjectName("nav")
-        nav.setFixedHeight(38)
-        nh = QHBoxLayout(nav)
-        nh.setContentsMargins(4, 4, 4, 4)
-        nh.setSpacing(2)
-        mon = nofocus(QPushButton("Monitor"))
-        mon.setObjectName("seg")
-        mon.setToolTip("Watch a second NDI source (e.g. the program feed) in its own window")
-        mon.clicked.connect(self.open_monitor)
-        mon.setEnabled(bool(self.finder))
-        self.dock_btn = nofocus(QPushButton("PTZ + Program"))
-        self.dock_btn.setObjectName("seg")
+        def seg(text, tip, slot, enabled=True):
+            b = nofocus(QPushButton(text))
+            b.setObjectName("seg")
+            b.setToolTip(tip)
+            b.clicked.connect(slot)
+            b.setEnabled(enabled)
+            return b
+
+        def group(*buttons):
+            nav = QFrame()
+            nav.setObjectName("nav")
+            nav.setFixedHeight(38)
+            nh = QHBoxLayout(nav)
+            nh.setContentsMargins(4, 4, 4, 4)
+            nh.setSpacing(2)
+            for b in buttons:
+                nh.addWidget(b)
+            return nav
+
+        # three groups, in the order they are used: what to watch, the service itself, then setup
+        self.dock_btn = seg("PTZ + Program", "Show the Program monitor beside the PTZ view, inside this window",
+                            lambda: None, bool(self.finder))
         self.dock_btn.setCheckable(True)
-        self.dock_btn.setToolTip("Show the Program monitor beside the PTZ view, inside this window")
         self.dock_btn.toggled.connect(self.set_monitor_docked)
-        self.dock_btn.setEnabled(bool(self.finder))
-        nh.addWidget(self.dock_btn)
-        nh.addWidget(mon)
-        pre = nofocus(QPushButton("Check"))
-        pre.setObjectName("seg")
-        pre.setToolTip("Preflight: check the camera, video, ProPresenter, GoStream and OBS before the service")
-        pre.clicked.connect(self.open_preflight)
-        nh.addWidget(pre)
-        chap = nofocus(QPushButton("Chapters"))
-        chap.setObjectName("seg")
-        chap.setToolTip("Sermon markers: chapter times for the YouTube description")
-        chap.clicked.connect(lambda: self.chapters.open())
-        nh.addWidget(chap)
-        plan = nofocus(QPushButton("Planner"))
-        plan.setObjectName("seg")
-        plan.setToolTip("Plan the camera shots for each song before the service")
-        plan.clicked.connect(self.open_planner)
-        nh.addWidget(plan)
-        gear = nofocus(QPushButton("Settings"))
-        gear.setObjectName("seg")
-        gear.setToolTip(f"Settings ({MOD}+,)" if MOD == "Ctrl" else "Settings (⌘,)")
-        gear.clicked.connect(lambda: self.open_settings())
-        nh.addWidget(gear)
-        h.addWidget(nav)
+        mon = seg("Monitor", "Watch a second NDI source (e.g. the program feed) in its own window", self.open_monitor, bool(self.finder))
+        check = seg("Check", "Check the camera, video, ProPresenter and GoStream before the service", self.open_preflight)
+        plan = seg("Planner", "Plan the camera shots for each song before the service", self.open_planner)
+        chap = seg("Chapters", "Sermon markers: chapter times for the YouTube description", lambda: self.chapters.open())
+        gear = seg("Settings", f"Settings ({MOD}+,)" if MOD == "Ctrl" else "Settings (⌘,)", lambda: self.open_settings())
+        h.addWidget(group(self.dock_btn, mon))
+        h.addSpacing(6)
+        h.addWidget(group(check, plan, chap))
+        h.addSpacing(6)
+        h.addWidget(group(gear))
         return bar
 
     def _set_connected(self, on):
@@ -1277,7 +1271,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.tabs.addTab(self._stage_tab(), "Stage")
         self.tabs.addTab(self._shortcuts_tab(), "Shortcuts")
         self.tabs.addTab(self.remote.tab(), "Remote")
-        self.tabs.addTab(self.obs.tab(), "OBS")
+        self.tabs.addTab(self.links.tab(), "Switcher")
         self.tabs.addTab(self._about_tab(), "About")
         v.addWidget(self.tabs, 1)
         done = QPushButton("Done")
@@ -1784,7 +1778,7 @@ class MainWindow(UpdateMixin, QMainWindow):
             "propresenter": self.cfg["director"].get("propresenter", ""),
             "gostream_ip": self.cfg.get("gostream_ip", ""),
             "director_used": bool(self.cfg["director"].get("propresenter")) or self.director is not None,
-            "obs": self.obs.status_dict(),
+            "gs_tally": self.links.status_dict(),
             "remote_enabled": bool(rcfg.get("enabled")),
             "remote_running": bool(srv and srv.running),
             "remote_url": "",
@@ -1827,7 +1821,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         d = self.cfg["director"]
         self.dir_sources = (d["propresenter"], d["audio_device"])
         if d["propresenter"]:
-            self.dir_watch = director.ProPresenterWatch(d["propresenter"], lambda *a: self.pp_slide.emit(a))
+            self.dir_watch = director.ProPresenterWatch(d["propresenter"], lambda *a: self.pp_slide.emit(a),
+                                                       plans=lambda: self.cfg["director_plans"])
             self.dir_watch.start()
         self._audio_start(d["audio_device"])
 
@@ -1941,8 +1936,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         self._update_tally()
 
     def _update_tally(self):
-        """The tally ring: OBS's program when the OBS link knows it, else the auto director's guess."""
-        on = self.obs.on_program if hasattr(self, "obs") else None
+        """The tally ring: the switcher's real program when it reports one, else the auto director's guess."""
+        on = self.links.ptz_on_program() if hasattr(self, "links") else None
         t = ("live" if on else None) if on is not None else director.tally(self.director)
         if t != self.view.tally:
             self.view.tally = t
@@ -1976,7 +1971,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         if self.monitor:
             self.monitor.close()
         self.remote.shutdown()
-        self.obs.shutdown()
+        self.links.shutdown()
         self.chapters.shutdown()
         if self.chapters.window:
             self.chapters.window.close()

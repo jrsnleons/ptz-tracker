@@ -4,10 +4,9 @@ import threading
 import time
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QFont, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QCheckBox,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -20,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import director, platform_paths
+from . import director, keys, platform_paths
 from .chapters import Chapters, fmt
 
 DEFAULTS = {"from_propresenter": True}
@@ -116,7 +115,7 @@ class ChaptersControl(QObject):
 
     def _tick(self):
         """OBS's stream start, when known, is the time base."""
-        link = getattr(getattr(self.win, "obs", None), "link", None)
+        link = getattr(getattr(self.win, "links", None), "link", None)
         start = getattr(link, "stream_start", None)
         if start and (self.ch.start is None or abs(self.ch.start - start) > 2):
             self.ch.start = start
@@ -158,58 +157,104 @@ class ChaptersControl(QObject):
 class ChaptersWindow(QWidget):
     def __init__(self, ctl):
         super().__init__(None, Qt.Window)
-        from .widgets import label
+        from .widgets import INK3, LINE, MONO_FONT, RAISED, TILE, Switch, label, nofocus
 
         self.ctl = ctl
         self.setWindowTitle("Chapters")
-        self.resize(560, 620)
+        self.resize(560, 660)
         v = QVBoxLayout(self)
-        v.setContentsMargins(16, 16, 16, 16)
+        v.setContentsMargins(20, 18, 20, 16)
         v.setSpacing(10)
-        self.base = label("", "muted", wrap=True)
-        v.addWidget(self.base)
-        row = QHBoxLayout()
-        b = ctl.win.binds
-        start = QPushButton("Stream started now")
-        start.setToolTip("Times count from now. With the OBS link on, OBS's own stream start is used instead.")
+
+        head = QHBoxLayout()
+        head.addWidget(label("Chapters", "cardTitle"))
+        head.addStretch(1)
+        start = nofocus(QPushButton("Stream started now"))
+        start.setObjectName("link")
+        start.setToolTip("Times count from now. With OBS set up in Settings → Switcher, OBS's own stream start is used instead.")
         start.clicked.connect(ctl.begin)
-        self.mark_btn = QPushButton(f"Mark chapter  {b.short('chapter_mark')}".rstrip())
-        self.mark_btn.clicked.connect(lambda: ctl.mark_now())
-        self.sermon_btn = QPushButton(f"Sermon  {b.short('sermon_mark')}".rstrip())
-        self.sermon_btn.clicked.connect(lambda: ctl.mark_now("Sermon"))
-        for w in (start, self.mark_btn, self.sermon_btn):
-            row.addWidget(w)
-        v.addLayout(row)
-        self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["Time", "Title"])
-        self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.itemChanged.connect(self._renamed)
-        v.addWidget(self.table, 1)
+        head.addWidget(start)
+        v.addLayout(head)
+        self.base = label("", "hint", wrap=True)
+        v.addWidget(self.base)
+
+        # marking: the keys work here too, not only in the main window
+        b = ctl.win.binds
         row = QHBoxLayout()
-        delete = QPushButton("Delete")
+        row.setSpacing(8)
+        self.mark_btn = nofocus(QPushButton(f"Mark chapter   {b.short('chapter_mark')}".rstrip()))
+        self.mark_btn.setObjectName("primary")
+        self.mark_btn.setMinimumHeight(44)
+        self.mark_btn.clicked.connect(lambda: ctl.mark_now())
+        self.sermon_btn = nofocus(QPushButton(f"Sermon   {b.short('sermon_mark')}".rstrip()))
+        self.sermon_btn.setObjectName("pillbtn")
+        self.sermon_btn.setStyleSheet("border-radius: 12px;")  # pairs with the primary button beside it
+        self.sermon_btn.setMinimumHeight(44)
+        self.sermon_btn.clicked.connect(lambda: ctl.mark_now("Sermon"))
+        row.addWidget(self.mark_btn, 1)
+        row.addWidget(self.sermon_btn, 1)
+        v.addLayout(row)
+        for action, slot in (("chapter_mark", lambda: ctl.mark_now()), ("sermon_mark", lambda: ctl.mark_now("Sermon"))):
+            for code in [c for c in b.keys.get(action, []) if c]:
+                QShortcut(QKeySequence(keys.key_text(code)), self, slot)
+
+        v.addSpacing(6)
+        self.table = QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["Time", "Title (double-click to rename)"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
+        hh = self.table.horizontalHeader()
+        hh.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.verticalHeader().setDefaultSectionSize(32)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setFocusPolicy(Qt.ClickFocus)  # no focus box on the first cell when the window opens
+        self.table.setStyleSheet(
+            f"QTableWidget {{ background: {TILE}; border: 0; border-radius: 12px; }}"
+            f"QTableWidget::item {{ padding: 0 10px; border-bottom: 1px solid {LINE}; }}"
+            f"QTableWidget::item:selected {{ background: {RAISED}; }}"
+            f"QHeaderView::section {{ background: {TILE}; color: {INK3}; border: 0; padding: 8px 10px; font-size: 12px; }}"
+            f"QTableCornerButton::section {{ background: {TILE}; border: 0; }}")
+        self.table.itemChanged.connect(self._renamed)
+        self._mono = QFont(MONO_FONT)
+        self._mono.setStyleHint(QFont.Monospace)
+        v.addWidget(self.table, 1)
+        self.empty = label("No chapters yet. Press Mark chapter, or wait for the first ProPresenter presentation after the stream starts.", "hint", wrap=True)
+        v.addWidget(self.empty)
+        row = QHBoxLayout()
+        delete = nofocus(QPushButton("Delete selected"))
+        delete.setObjectName("link")
         delete.clicked.connect(self._delete)
-        self.pp_check = QCheckBox("A chapter for each ProPresenter presentation (song titles)")
+        self.pp_check = nofocus(Switch("Song titles from ProPresenter"))  # Space or F3 here must never flip it
+        self.pp_check.setToolTip("Each new ProPresenter presentation becomes a chapter")
         self.pp_check.setChecked(ctl.cfg["from_propresenter"])
         self.pp_check.toggled.connect(self._pp_toggled)
         row.addWidget(delete)
-        row.addWidget(self.pp_check, 1)
+        row.addStretch(1)
+        row.addWidget(self.pp_check)
         v.addLayout(row)
+
+        v.addSpacing(6)
         v.addWidget(label("For the YouTube description", "section"))
         self.preview = QPlainTextEdit()
         self.preview.setReadOnly(True)
-        self.preview.setMaximumHeight(150)
+        self.preview.setStyleSheet(f'QPlainTextEdit {{ font-family: "{MONO_FONT}", monospace; font-size: 13px; }}')
+        self.preview.setMaximumHeight(140)
         v.addWidget(self.preview)
         self.warn = label("", "keynote", wrap=True)
         v.addWidget(self.warn)
         row = QHBoxLayout()
-        copy = QPushButton("Copy for YouTube")
+        row.setSpacing(8)
+        copy = nofocus(QPushButton("Copy for YouTube"))
+        copy.setObjectName("pillbtn")
         copy.clicked.connect(self._copy)
-        save = QPushButton("Save as…")
+        save = nofocus(QPushButton("Save as…"))
+        save.setObjectName("pillbtn")
         save.clicked.connect(self._save_as)
-        new = QPushButton("New service")
+        new = nofocus(QPushButton("New service…"))
+        new.setObjectName("link")
         new.setToolTip("Clear the marks for the next service (today's text file is kept)")
         new.clicked.connect(self._new)
         row.addWidget(copy)
@@ -220,25 +265,27 @@ class ChaptersWindow(QWidget):
 
     def refresh(self):
         ch = self.ctl.ch
-        link = getattr(getattr(self.ctl.win, "obs", None), "link", None)
+        link = getattr(getattr(self.ctl.win, "links", None), "link", None)
         if getattr(link, "stream_start", None) and ch.start == link.stream_start:
             src = "OBS's stream"
         elif ch.start is not None:
             src = "the start you set"
         else:
             src = "the first mark"
-        when = time.strftime("%H:%M:%S", time.localtime(ch.start)) if ch.start else "—"
-        self.base.setText(f"Times count from {src} ({when}).")
+        when = time.strftime("%H:%M:%S", time.localtime(ch.start)) if ch.start else ""
+        self.base.setText(f"Times count from {src}" + (f", {when}" if when else ""))
         self.table.blockSignals(True)
         rows = ch.rows()
         self.table.setRowCount(len(rows))
         for i, (secs, title) in enumerate(rows):
             t = QTableWidgetItem(fmt(secs))
+            t.setFont(self._mono)
             t.setFlags(t.flags() & ~Qt.ItemIsEditable)
             self.table.setItem(i, 0, t)
             self.table.setItem(i, 1, QTableWidgetItem(title))
         self.table.blockSignals(False)
         self.table.scrollToBottom()
+        self.empty.setVisible(not rows)
         self.preview.setPlainText(ch.youtube())
         self.warn.setText(ch.problems())
 

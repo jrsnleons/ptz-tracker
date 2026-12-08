@@ -76,10 +76,39 @@ def main(out):
     app.processEvents()
     w.grab().save(os.path.join(out, "main_off.png"))
     w.settings_dialog.resize(820, 640)
-    for i, name in ((0, "settings_camera"), (6, "settings_about")):
-        w.open_settings(i)
+    tabs = {w.tabs.tabText(i): i for i in range(w.tabs.count())}
+    for tab, name in (("Camera", "settings_camera"), ("Switcher", "settings_switcher"), ("About", "settings_about")):
+        w.open_settings(tabs[tab])
         app.processEvents()
         w.settings_dialog.grab().save(os.path.join(out, f"{name}.png"))
+    w.settings_dialog.hide()
+
+    # Check (preflight) with a mix of results, and Chapters with a service's marks
+    from ptztracker import preflight as pf
+    from ptztracker.preflight_ui import PreflightDialog
+
+    dlg = PreflightDialog(w)
+    dlg.show_results([
+        pf.Check("Camera connection", pf.OK, "CR-N300"), pf.Check("Video", pf.OK, "30 fps"),
+        pf.Check("Camera IP", pf.OK, "192.168.254.122 answers, position readout live"),
+        pf.Check("Head detection", pf.WARN, "Running on the CPU: slower, and competes with the stream"),
+        pf.Check("Stage shot", pf.OK, "Preset 10"), pf.Check("ProPresenter", pf.FAIL, "192.168.254.50:50001 does not answer"),
+        pf.Check("GoStream", pf.OK, "192.168.254.123"), pf.Check("On-air tally", pf.OK, "Program: input 2"),
+        pf.Check("Phone remote", pf.SKIP, "Off"),
+    ])
+    dlg.show()
+    app.processEvents()
+    dlg.grab().save(os.path.join(out, "preflight.png"))
+    dlg.close()
+    ch = w.chapters
+    t0 = time.time() - 3000
+    ch.ch.begin(t0)
+    for dt, title in ((40, "Welcome"), (300, "Way Maker"), (620, "Goodness of God"), (1500, "Sermon"), (2900, "Response")):
+        ch.ch.mark(title, t0 + dt)
+    ch.open()
+    app.processEvents()
+    ch.window.grab().save(os.path.join(out, "chapters.png"))
+    ch.window.close()
     w.open_planner()
     app.processEvents()
     if w.planner:
