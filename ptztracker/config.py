@@ -52,7 +52,8 @@ DEFAULT_CONFIG = {
     "stage": asdict(StageSettings()),
     "remote": {},  # phone/tablet remote control; remote_ui.DEFAULTS fills it in
     "chapters": {},  # sermon markers options; chapters_ui.DEFAULTS fills it in
-    "obs": {},  # OBS tally (address, password, PTZ source); obs_link.DEFAULTS fills it in
+    "gostream_tally": True,  # read the GoStream's program input for the ON AIR ring (Settings → Switcher)
+    "obs": {},  # OBS link for chapter times (enabled, address, password); obs_link.DEFAULTS fills it in
     "director": {
         "wide_input": 2,  # GoStream input of the fixed wide camera
         "ptz_input": 3,  # GoStream input of this PTZ

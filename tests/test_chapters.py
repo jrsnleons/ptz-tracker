@@ -70,10 +70,10 @@ def main():
 
     class Link:
         stream_start = time.time() - 600
-    w.obs.link = Link()
+    w.links.link = Link()
     ctl._tick()
     check("OBS's stream start becomes the time base", ctl.ch.start == Link.stream_start)
-    w.obs.link = None
+    w.links.link = None
 
     ctl.open()
     win = ctl.window

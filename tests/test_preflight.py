@@ -30,7 +30,7 @@ GOOD = {
     "connected": True, "source_name": "PTZ", "fps": 30.0, "frame_age": 0.1, "camera_ip": "10.0.0.2",
     "position_fresh": True, "detector": "DmlExecutionProvider", "gpu_expected": True, "stage_saved": True,
     "stage_enabled": True, "stage_preset": 10, "propresenter": "10.0.0.5:50001", "gostream_ip": "10.0.0.6",
-    "director_used": True, "obs": {"enabled": True, "connected": True, "detail": "PTZ on program"},
+    "director_used": True, "gs_tally": {"enabled": True, "connected": True, "detail": "Program: input 3"},
     "remote_enabled": False,
 }
 
@@ -60,11 +60,11 @@ def main():
     r = by(pf.run_checks({**GOOD, "detector": "CPUExecutionProvider", "gpu_expected": False}, tcp=up, pp_version=lambda a: "x"))
     check("CPU detection on Linux is fine", r["Head detection"].level == pf.OK)
 
-    r = by(pf.run_checks({**GOOD, "stage_saved": False, "propresenter": "", "obs": {"enabled": False}}, tcp=up))
-    check("no stage amber, no ProPresenter / OBS skipped",
-          r["Stage shot"].level == pf.WARN and r["ProPresenter"].level == pf.SKIP and r["OBS tally"].level == pf.SKIP)
-    r = by(pf.run_checks({**GOOD, "obs": {"enabled": True, "connected": False, "detail": "wrong password"}}, tcp=up, pp_version=lambda a: "x"))
-    check("OBS on but not connected is red", r["OBS tally"].level == pf.FAIL and "password" in r["OBS tally"].detail)
+    r = by(pf.run_checks({**GOOD, "stage_saved": False, "propresenter": "", "gs_tally": {"enabled": False}}, tcp=up))
+    check("no stage amber, no ProPresenter / tally skipped",
+          r["Stage shot"].level == pf.WARN and r["ProPresenter"].level == pf.SKIP and r["On-air tally"].level == pf.SKIP)
+    r = by(pf.run_checks({**GOOD, "gs_tally": {"enabled": True, "connected": False, "detail": "Connected, but the switcher reports no program input"}}, tcp=up, pp_version=lambda a: "x"))
+    check("tally on but no program reported is amber, and says the ring guesses", r["On-air tally"].level == pf.WARN and "guess" in r["On-air tally"].detail)
 
     check("address parsing", pf.split_addr("http://1.2.3.4:50001/v1", 1) == ("1.2.3.4", 50001) and pf.split_addr("host", 7) == ("host", 7))
 

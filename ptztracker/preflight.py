@@ -108,15 +108,16 @@ def run_checks(s, tcp=tcp_ok, pp_version=None):
     else:
         out.append(Check("GoStream", FAIL if s.get("director_used") else WARN, f"{gs} does not answer: the auto director cannot cut"))
 
-    obs = s.get("obs")
-    if obs is None:
+    gt = s.get("gs_tally")
+    if gt is None:
         pass
-    elif not obs.get("enabled"):
-        out.append(Check("OBS tally", SKIP, "Off (Settings → OBS)"))
-    elif obs.get("connected"):
-        out.append(Check("OBS tally", OK, obs.get("detail") or "Connected"))
+    elif not gt.get("enabled"):
+        out.append(Check("On-air tally", SKIP, "Off (Settings → Switcher)"))
+    elif gt.get("connected"):
+        out.append(Check("On-air tally", OK, gt.get("detail") or "The switcher reports its program"))
     else:
-        out.append(Check("OBS tally", FAIL, obs.get("detail") or "Not connected"))
+        out.append(Check("On-air tally", WARN, (gt.get("detail") or "No program from the switcher")
+                         + ". The ON AIR ring falls back to the auto director's guess."))
 
     if s.get("remote_enabled"):
         out.append(Check("Phone remote", OK if s.get("remote_running") else FAIL,
