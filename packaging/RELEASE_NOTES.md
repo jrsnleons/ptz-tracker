@@ -1,6 +1,9 @@
-## PTZ Tracker 1.6.1
+## PTZ Tracker 1.6.2
 
 ### What's new
+- **Stage shot knows where the camera is again.** Over the Canon API, 1.6.1 could keep an old camera position after a move, so the stage borders were drawn and checked in the wrong place and *Home* misjudged the trip back. The position now follows every move.
+
+### In 1.6.1
 - **ON AIR from the GoStream.** The red ring on the video now comes from the switcher itself: it shows whenever the PTZ's input is on program, also after a cut made by hand on the GoStream. If the switcher doesn't answer, the ring goes back to the auto director's guess. It only reads the switcher. Set it up in *Settings → Switcher* (switcher address and the PTZ's input).
 - **OBS is only for chapter times now.** OBS sees the GoStream's mixed picture, so it can't tell which camera is live. In *Settings → Switcher*, OBS only gives the moment the stream started, so chapters line up with the YouTube video. If you set an OBS source in 1.6.0, it is no longer used.
 - **Tidier top bar.** The buttons are in three groups: *PTZ + Program* and *Monitor*; *Check*, *Planner* and *Chapters*; then *Settings*.

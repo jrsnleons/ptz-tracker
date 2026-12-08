@@ -85,7 +85,6 @@ class CanonClient:
         self.sid = None
         self.state = {}  # the camera's whole info list, as text
         self.history = collections.deque(maxlen=60)
-        self._pos = {}  # last c.1.pan/tilt/zoom seen
         self.error = None
         self._lock = threading.Lock()
         self._pending = {}  # group -> (path, params); newest wins
@@ -186,21 +185,27 @@ class CanonClient:
                     # and the picture panel lost its controls a couple of seconds after connecting
                     new = self._info()
                     with self._lock:
-                        full = {**self.state, **new}
-                    if not any(k.startswith("p.") and k.endswith(".name.utf8") for k in full):
+                        have_names = any(k.startswith("p.") and k.endswith(".name.utf8") for k in {**self.state, **new})
+                    if not have_names:
                         # shortcut: the plain list may leave the preset names (p.N.name.utf8, as RCCA reads them) out; ask for the
                         # preset items too. Drop once canon_probe shows the real list.
                         try:
-                            full.update(self._info("p"))
+                            new.update(self._info("p"))
                         except Exception:
                             pass
-                    with self._lock:
-                        self.state = full
+                    with self._lock:  # update in place: the writer thread may have recorded a set meanwhile
+                        self.state.update(new)
+                        full = dict(self.state)
                     next_full = now + self.FULL_EVERY
                     if self.on_state:
                         self.on_state(dict(full))
-                # same merge: with a session open, a still camera leaves pan/tilt/zoom out of the reply
-                d = self._pos = {**self._pos, **self._info("c.1.pan,c.1.tilt,c.1.zoom")}
+                # merge this reply too: with a session open the camera reports each change once, to whichever info
+                # call comes next (nearly always this one, whatever items it asked for), and a still camera's
+                # pan/tilt/zoom are left out
+                new = self._info("c.1.pan,c.1.tilt,c.1.zoom")
+                with self._lock:
+                    self.state.update(new)
+                    d = dict(self.state)
                 p = CamPos(int(d["c.1.pan"]) / 100, int(d["c.1.tilt"]) / 100, int(d["c.1.zoom"]) / 100, time.monotonic())
                 with self._lock:
                     self.history.append(p)
@@ -223,6 +228,9 @@ class CanonClient:
                     try:
                         self._get(path, params, timeout=self.COMMAND_TIMEOUT)
                         self.failed.discard(group)
+                        if group.startswith("set:"):  # the camera doesn't report our own changes back to our session
+                            with self._lock:
+                                self.state.update({f"c.1.{k}": str(v) for k, v in params.items()})
                         break
                     except Exception as e:
                         log.info("Canon %s %s failed: %s", path, params, e)

@@ -40,6 +40,7 @@ class Camera(http.server.BaseHTTPRequestHandler):
     guest = False  # like the CR-N300: open without a priority works without a login
     diffs = False  # like the CR-N300: with a session, info after the first read sends only what changed
     full_sent = set()  # sessions that have had their full info list
+    once = {}  # like the CR-N300: a change goes once to whichever info read comes next, whatever it asked for
 
     def do_GET(self):
         Camera.ports.add(self.client_address[1])
@@ -64,7 +65,12 @@ class Camera(http.server.BaseHTTPRequestHandler):
             if Camera.diffs and "s" in q and "item" not in q:
                 items = ["c.1.pan"] if q["s"] in Camera.full_sent else INFO
                 Camera.full_sent.add(q["s"])
+            if Camera.diffs and "s" in q:
+                items = [k for k in items if k not in ("c.1.pan", "c.1.tilt", "c.1.zoom")]  # a still camera leaves them out
             body = "".join(f"{k}:={INFO[k]}\n" for k in items if k in INFO)
+            if "s" in q and Camera.once:
+                body += "".join(f"{k}:={v}\n" for k, v in Camera.once.items())
+                Camera.once = {}
         elif path == "control" and q.get("pan") == "stop" and Camera.fail_stops > 0:
             Camera.fail_stops -= 1  # a stop that doesn't get through
             self.send_error(500)
@@ -235,6 +241,15 @@ def main():
     check("with a session the camera sends only changes, and the picture ranges stay",
           wait(lambda: len(states5) > n + 3) and states5[-1].get("c.1.me.brightness.max") == "12"
           and states5[-1].get("p.2.name.utf8") == "Choir", states5[-1] if states5 else None)  # fmt: skip
+
+    # the camera moves, and the full poll (not the position poll) is the read that gets the change
+    c5.interval = 1.0  # the position poll waits; the full poll comes first
+    c5.FULL_EVERY = 0.0
+    time.sleep(1.1)
+    Camera.once = {"c.1.pan": "-2000", "c.1.zoom": "3000"}
+    check("a move reported to the full poll still updates the position",
+          wait(lambda: c5.latest(5.0) is not None and c5.latest(5.0).pan == -20.0 and c5.latest(5.0).hfov == 30.0),
+          c5.latest(5.0))  # fmt: skip
     c5.close()
     Camera.diffs = False
     time.sleep(0.2)
