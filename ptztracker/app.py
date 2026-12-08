@@ -1821,7 +1821,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         d = self.cfg["director"]
         self.dir_sources = (d["propresenter"], d["audio_device"])
         if d["propresenter"]:
-            self.dir_watch = director.ProPresenterWatch(d["propresenter"], lambda *a: self.pp_slide.emit(a))
+            self.dir_watch = director.ProPresenterWatch(d["propresenter"], lambda *a: self.pp_slide.emit(a),
+                                                       plans=lambda: self.cfg["director_plans"])
             self.dir_watch.start()
         self._audio_start(d["audio_device"])
 

@@ -202,7 +202,7 @@ def slide_cue(d, plans, key, parts, index, prev, now):
     plan, flat = plan_for(plans, key), flatten(parts)
     shot = cue_at(flat, plan, d.defaults, index, prev)
     nxt = cue_at(flat, plan, d.defaults, index + 1, index) if isinstance(index, int) else None
-    d.cue(shot, now, secs=move_secs(flat, plan, index, None), next_shot=nxt)
+    d.cue(shot, now, secs=move_secs(flat, plan, index, None), next_shot=nxt, new_song=prev is None)
     return shot
 
 
@@ -262,8 +262,9 @@ class Director:
         self.want = None
         self.want_secs = self.glide_secs = None  # PTZ -> PTZ move time asked for / of the last glide (None = global)
         self.preroll = None  # preset the next slide's PTZ shot starts on: recalled early while the wide is on program
+        self.cut_first = False  # new song: no on-air glide, cut to wide first
 
-    def cue(self, shot, now, source="propresenter", secs=None, next_shot=None):
+    def cue(self, shot, now, source="propresenter", secs=None, next_shot=None, new_song=False):
         """A part change asks for `shot`; `next_shot` is what the next slide will ask for, so the PTZ can get there a
         slide early while it is off program. The newest cue wins; tick() carries it out."""
         if source == "audio":
@@ -273,6 +274,10 @@ class Director:
             self.last_pp = now
             mv, z = parse_move(next_shot), parse_zoom(next_shot)
             self.preroll = mv[0] if mv else z[0] if z else next_shot if isinstance(next_shot, int) else None
+            # a new song with the PTZ on air: go wide, so the move to the song's first PTZ shot is not seen
+            self.cut_first = new_song and is_ptz(self.on_air)
+            if self.cut_first and shot in (None, "hold"):
+                shot = "wide"
         if shot not in (None, "hold"):
             self.want, self.want_secs = shot, secs
 
@@ -313,7 +318,7 @@ class Director:
                 return [("zoomout", z[1])]
             self.on_air, self.want = want, None  # same preset: no recall, nothing moves
             return acts
-        if is_ptz(self.on_air) and not mv and not z:  # PTZ on program and the next shot is PTZ too: pan there slowly, on air
+        if is_ptz(self.on_air) and not mv and not z and not self.cut_first:  # PTZ on program and the next shot is PTZ too: pan there slowly, on air
             if not gap_ok:
                 return acts
             self._recall(want, now)
@@ -338,7 +343,7 @@ class Director:
         return acts
 
     def _cut(self, shot, now):
-        self.on_air, self.last_switch = shot, now
+        self.on_air, self.last_switch, self.cut_first = shot, now, False
         if self.want == shot:
             self.want = None
         return ("cut", self.wide_input if shot == "wide" else self.ptz_input)
@@ -498,10 +503,11 @@ class ProPresenter:
 class ProPresenterWatch(threading.Thread):
     """Polls the live slide; calls on_slide(plan key, name, index, prev_index, parts) on each change (from this thread)."""
 
-    def __init__(self, address, on_slide, interval=0.3):
+    def __init__(self, address, on_slide, interval=0.3, plans=dict):
         super().__init__(daemon=True)
         self.pp = ProPresenter(address)
         self.on_slide, self.interval = on_slide, interval
+        self.plans = plans  # () -> saved plans: their arrangement stands in when the live one is unknown
         self.stopped = threading.Event()
         self.cache = {}
 
@@ -538,8 +544,11 @@ class ProPresenterWatch(threading.Thread):
             if arr is not None or self.stopped.wait(0.15):
                 break
         if arr is None:
-            log.info("director: live arrangement of %s unknown; using any plan saved for that song", uuid)
-        return arr or ""
+            # without it slides are counted in group order, not the arrangement's, and land on the wrong parts
+            saved = [k.split("/", 1)[1] for k in list(self.plans()) if k.startswith(uuid + "/")]
+            log.info("director: live arrangement of %s unknown; using %s", uuid, saved[0] if len(saved) == 1 else "none")
+            return saved[0] if len(saved) == 1 else ""
+        return arr
 
     def stop(self):
         self.stopped.set()
