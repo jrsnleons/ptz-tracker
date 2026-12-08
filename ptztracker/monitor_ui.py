@@ -1,6 +1,6 @@
 """Program monitor: a second NDI source (e.g. the switcher's program feed) in a small resizable window.
 
-Separate from the tracker's source: its own low-bandwidth receiver and finder, a 25 fps poll that only paints the newest
+Separate from the tracker's source: its own low-bandwidth receiver (the main window's finder is shared), a 25 fps poll that only paints the newest
 frame (older ones are dropped by LatestFrame). It never touches the worker, so tracking is not slowed.
 """
 import threading
@@ -9,17 +9,17 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from .sources import NDIFinder, NDISource
+from .sources import NDISource
 from .widgets import nofocus
 
 
 class MonitorWindow(QWidget):
-    def __init__(self, cfg, parent=None):
+    def __init__(self, cfg, finder, parent=None):
         super().__init__(parent, Qt.Window)
         self.setWindowTitle("Program monitor")
         self.resize(480, 300)
         self.cfg = cfg
-        self.finder = NDIFinder()
+        self.finder = finder  # shared: a second finder in one process saw no sources
         self.source = None
         self._pending = None  # NDISource being opened on a thread (the lookup can wait seconds)
         self._err = ""
@@ -47,6 +47,7 @@ class MonitorWindow(QWidget):
         self.timer = QTimer(self, interval=40, timeout=self._tick)
         self.timer.start()
         self.refresh()
+        QTimer.singleShot(1500, self.refresh)  # NDI discovery needs ~0.5 s; the first list is often empty
         if cfg["monitor_ndi"]:
             self.start()
 
@@ -97,5 +98,4 @@ class MonitorWindow(QWidget):
     def closeEvent(self, e):
         self.timer.stop()
         self._close_source()
-        self.finder.close()
         super().closeEvent(e)

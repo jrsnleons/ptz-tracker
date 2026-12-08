@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#121314">
+<meta name="theme-color" content="#121110">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -13,18 +13,22 @@
 <title>PTZ Remote</title>
 <style>
 :root {
-  --ground: #121314; --panel: #1B1C1E; --raised: #242629; --line: #303236; --hover: #2C2E32;
-  --ink: #EDEEF0; --ink2: #A3A7AD; --ink3: #8A8F96; --dim: #5A5D63;
-  --green: #3DD68C; --red: #F2555A; --amber: #F5A524;
+  /* "warm booth", same tokens as ptztracker/widgets.py: cream inverted = active, red = on air / stop, green = connected dot only */
+  --ground: #121110; --panel: #1C1A18; --raised: #2A2724; --line: #33302C; --hover: #34312D; --press: #3D3935;
+  --ink: #F2EDE4; --ink2: #B8B0A5; --ink3: #999084; --dim: #5E5850;
+  --active: #EDE6DA; --on-active: #1A1714;
+  --green: #5BD08A; --red: #FF5A5F; --amber: #FFB020;
   --r: 14px;
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, sans-serif;
   --mono: ui-monospace, Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+/* pan only: no pinch or double-tap zoom anywhere (iOS ignores user-scalable=no; the script below covers older iOS) */
+html, body { touch-action: pan-x pan-y; }
 html, body { margin: 0; height: 100%; background: var(--ground); color: var(--ink); font-family: var(--font); overscroll-behavior: none; }
 body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
 [hidden] { display: none !important; }
 
 /* ---------- pairing */
@@ -48,13 +52,17 @@ header { flex: none; height: 52px; padding: 0 16px; padding-top: env(safe-area-i
 .grow { flex: 1; }
 #latency { font: 500 13px var(--mono); color: var(--ink2); white-space: nowrap; }
 #peers { font-size: 13px; color: var(--ink2); padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; white-space: nowrap; }
+#lease { flex: none; display: flex; align-items: center; gap: 12px; background: #2A2724; padding: 8px 12px 8px 16px; font-size: 14px; font-weight: 600; border-bottom: 1px solid var(--line); }
+#lease[hidden] { display: none; }
+#lease span { flex: 1; }
+#takeBtn { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 0; background: var(--active); color: var(--on-active); font-size: 15px; font-weight: 700; }
 #banner { flex: none; background: #3A2A10; color: var(--amber); font-size: 14px; font-weight: 600; text-align: center; padding: 8px 12px; }
 
 main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); overflow-y: auto; }
 .col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 
 /* ---------- video */
-.video { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #0B0C0D; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; touch-action: none; flex: none; }
+.video { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #0A0908; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; touch-action: none; flex: none; }
 .video canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .video .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--ink3); font-size: 14px; }
 .chip { position: absolute; font: 500 12px var(--mono); background: rgba(0,0,0,.6); padding: 4px 8px; border-radius: 6px; pointer-events: none; }
@@ -63,20 +71,20 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
 
 /* ---------- buttons */
 .btn { min-height: 48px; border-radius: 12px; background: var(--raised); border: 1px solid var(--line); font-size: 15px; font-weight: 600; padding: 0 12px; }
-.btn:active, .btn.down { background: #34373B; }
+.btn:active, .btn.down { background: var(--press); }
 .row { display: flex; gap: 10px; align-items: stretch; }
 #trackBtn { flex: 1; min-height: 68px; border: 0; border-radius: var(--r); background: var(--raised); text-align: left; padding: 0 18px; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
 #trackBtn .t1 { font-size: 18px; font-weight: 700; }
 #trackBtn .t2 { font-size: 13px; color: var(--ink2); }
-#trackBtn.on { background: var(--green); color: #0B1A12; }
-#trackBtn.on .t2 { color: #0B1A12; }
+#trackBtn.on { background: var(--active); color: var(--on-active); }
+#trackBtn.on .t2 { color: var(--on-active); }
 #stageBtn { background: var(--ink); color: var(--ground); border: 0; font-weight: 700; min-width: 108px; min-height: 68px; border-radius: var(--r); }
 #releaseBtn, #autoBtn { min-height: 68px; min-width: 104px; border-radius: var(--r); }
 #autoBtn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
 .switch { width: 38px; height: 22px; border-radius: 11px; background: var(--line); position: relative; display: block; transition: background .15s; }
 .switch::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 8px; background: var(--ink2); transition: transform .15s; }
-.on > .switch { background: var(--green); }
-.on > .switch::after { transform: translateX(16px); background: #0B1A12; }
+.on > .switch { background: var(--active); }
+.on > .switch::after { transform: translateX(16px); background: var(--on-active); }
 
 .label { font-size: 13px; font-weight: 600; color: var(--ink2); }
 .sub { font-size: 12px; color: var(--ink3); }
@@ -111,13 +119,13 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
 .rocker { width: 76px; height: min(210px, 52vw); border-radius: 38px; background: var(--raised); border: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
 .rocker button { flex: 1; border: 0; background: transparent; font-size: 28px; touch-action: none; }
 .rocker button + button { border-top: 1px solid var(--line); }
-.rocker button.down { background: #34373B; }
+.rocker button.down { background: var(--press); }
 .grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .grid4 .btn { touch-action: none; font-weight: 500; font-size: 14px; }
 #stopBtn { min-height: 60px; border-radius: var(--r); background: transparent; border: 2px solid var(--red); color: var(--red); font-size: 17px; font-weight: 700; width: 100%; flex: none; }
 #stopBtn:active { background: rgba(242, 85, 90, .16); }
 
-#toast { position: fixed; left: 50%; top: calc(70px + env(safe-area-inset-top)); transform: translateX(-50%); background: rgba(27,28,30,.96); border: 1px solid var(--line); padding: 10px 16px; border-radius: 10px; font-size: 14px; font-weight: 600; z-index: 10; pointer-events: none; opacity: 0; transition: opacity .2s; max-width: calc(100% - 32px); text-align: center; }
+#toast { position: fixed; left: 50%; top: calc(70px + env(safe-area-inset-top)); transform: translateX(-50%); background: rgba(28,26,24,.96); border: 1px solid var(--line); padding: 10px 16px; border-radius: 10px; font-size: 14px; font-weight: 600; z-index: 10; pointer-events: none; opacity: 0; transition: opacity .2s; max-width: calc(100% - 32px); text-align: center; }
 #toast.show { opacity: 1; }
 #tabs { display: none; }
 
@@ -134,7 +142,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
   .manual .head { display: none; }
   #hint { display: none; }
   .extra-row { display: flex !important; }
-  #stopBtn { width: auto; position: sticky; bottom: 8px; z-index: 2; background: #22171A; box-shadow: 0 -8px 16px var(--ground); }
+  #stopBtn { width: auto; position: sticky; bottom: 8px; z-index: 2; background: #2A1A18; box-shadow: 0 -8px 16px var(--ground); }
   main { overflow-x: hidden; }
 }
 .extra-row { display: none; gap: 8px; }
@@ -178,6 +186,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
     <span id="peers"></span>
   </header>
   <div id="banner" hidden></div>
+  <div id="lease" hidden><span id="leaseText"></span><button type="button" id="takeBtn">Take control</button></div>
 
   <main>
     <div class="col left">
@@ -254,6 +263,10 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script>
+// Two fingers (joystick + zoom at once) must never zoom the page. iOS Safari ignores user-scalable=no, so cancel its
+// pinch gestures and any multi-finger move; the controls run on pointer events, which this does not stop.
+for (const type of ["gesturestart", "gesturechange", "gestureend"]) document.addEventListener(type, e => e.preventDefault());
+document.addEventListener("touchmove", e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
@@ -357,6 +370,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
     else if (m.t === "state") { state = m; render(); }
     else if (m.t === "ov") pendingOv = m;
     else if (m.t === "toast") toast(m.text);
+    else if (m.t === "lease") { $("lease").hidden = !!m.you; $("leaseText").textContent = (m.driver || "The PC") + " is driving"; }
   }
   function toast(text) {
     const el = $("toast");
@@ -367,6 +381,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
   }
 
   // ---------------------------------------------------------------- state -> UI
+  $("takeBtn").addEventListener("click", () => act("take"));
   const presetsEl = $("presets");
   for (let i = 0; i < 10; i++) {
     const b = document.createElement("button");
@@ -557,12 +572,12 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
     }
     ctx.setLineDash([]);
     (ov.dets || []).forEach((d, i) => {
-      ctx.strokeStyle = ov.off && ov.off[i] ? "rgba(130,130,130,.9)" : "rgba(130,130,255,.95)";
+      ctx.strokeStyle = ov.off && ov.off[i] ? "rgba(130,124,116,.9)" : "rgba(242,237,228,.7)";
       ctx.lineWidth = 2 * dpr;
       ctx.strokeRect(X(d[0]), Y(d[1]), X(d[2]) - X(d[0]), Y(d[3]) - Y(d[1]));
     });
     if (ov.box) {
-      const c = ov.lost ? "#F5A524" : "#3DD68C";
+      const c = ov.lost ? "#FFB020" : "#EDE6DA";
       const [x1, y1, x2, y2] = ov.box;
       ctx.strokeStyle = c; ctx.lineWidth = 3 * dpr;
       ctx.strokeRect(X(x1), Y(y1), X(x2) - X(x1), Y(y2) - Y(y1));
@@ -570,7 +585,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
       ctx.font = `700 ${12 * dpr}px ${getComputedStyle(document.body).fontFamily}`;
       const tw = ctx.measureText(tag).width + 12 * dpr, th = 20 * dpr;
       ctx.fillStyle = c; ctx.fillRect(X(x1) - 1.5 * dpr, Y(y1) - th - 3 * dpr, tw, th);
-      ctx.fillStyle = ov.lost ? "#2A1A00" : "#0B2717"; ctx.textBaseline = "middle";
+      ctx.fillStyle = ov.lost ? "#2A1A00" : "#1A1714"; ctx.textBaseline = "middle";
       ctx.fillText(tag, X(x1) + 4.5 * dpr, Y(y1) - th / 2 - 3 * dpr);
     }
   }

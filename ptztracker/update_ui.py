@@ -158,12 +158,10 @@ class UpdateMixin:
 
         def go():
             try:
-                updater.download(rel.url(name), dest, lambda f: self.update_progress.emit(int(f * 100)))
-                if not updater.verify_sha256(dest, sha):
-                    raise RuntimeError("the download did not match its checksum")
+                updater.download_verified(rel.url(name), dest, sha, lambda f: self.update_progress.emit(int(f * 100)))
                 self.update_ready.emit(dest, "")
             except Exception as e:
-                self.update_ready.emit(dest if os.path.exists(dest) else "", str(e) or type(e).__name__)
+                self.update_ready.emit("", str(e) or type(e).__name__)  # "" → the fallback opens the release page
 
         threading.Thread(target=go, daemon=True).start()
 
@@ -177,6 +175,8 @@ class UpdateMixin:
             self.update_label.setText("Installing the update…")
             if platform_paths.IS_WIN:
                 updater.apply_windows(path)
+            elif platform_paths.IS_LINUX:
+                updater.apply_linux(path)
             else:
                 updater.apply_mac(path)
             log.info("update handed over, quitting")

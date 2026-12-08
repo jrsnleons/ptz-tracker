@@ -8,6 +8,8 @@ import tempfile
 import time
 
 os.environ["HOME"] = os.environ["APPDATA"] = os.environ["LOCALAPPDATA"] = tempfile.mkdtemp()  # never touch the real config
+for _k in ("XDG_CONFIG_HOME", "XDG_STATE_HOME"):  # Linux reads these before HOME
+    os.environ.pop(_k, None)
 os.environ["PTZ_NO_UPDATE_CHECK"] = "1"
 
 from ptztracker import motion
@@ -71,6 +73,10 @@ def main():
     check("half the field of view = half speed", abs(motion.zoom_scale(30, 60) - 0.5) < 1e-9)
     check("scale never drops under 15 %", motion.zoom_scale(3, 60) == motion.MIN_ZOOM_SCALE)
     check("no readout = no scaling", motion.zoom_scale(None, 60) == 1.0 and motion.zoom_scale(30, 0) == 1.0)
+    check("zoom steps snap to 5 % marks", [motion.zoom_step(v, d) for v, d in ((0.5, 1), (0.07, 1), (0.07, -1), (0.05, -1), (1.0, 1))] == [0.55, 0.1, 0.05, 0.01, 1.0])
+    check("zoom steps of 10 % snap to 10 % marks", [motion.zoom_step(v, d, 10) for v, d in ((0.5, 1), (0.07, 1), (0.55, -1))] == [0.6, 0.1, 0.5])
+    check("a near-level drag pans only", motion.axis_lock(100, 40) == (100, 0.0) and motion.axis_lock(-100, -45) == (-100, 0.0))
+    check("a steeper drag moves both, a near-vertical one tilts only", motion.axis_lock(100, 60) == (100, 60) and motion.axis_lock(20, 100) == (0.0, 100))
     check("speed floor keeps crawl moving", motion.floor_speed(0.001) == motion.MIN_SPEED and motion.floor_speed(-0.001) == -motion.MIN_SPEED and motion.floor_speed(0) == 0)
 
     window_checks()
@@ -120,6 +126,19 @@ def window_checks():
         w.step_speed(1)
     check("faster stops at 16 and leaves zoom alone", w.pt_step == 16 and w.pan_speed == 1.0 and w.zoom_speed == 0.5)
     check("toast text appears on the video", w.view._toast[0] == "Pan / tilt speed 16", w.view._toast)
+    w.pt_inc_spin.setValue(3)
+    w.set_speeds(step=8)
+    w.step_speed(1)
+    check("pan / tilt keys step by the set increment", w.pt_step == 11 and w.cfg["pt_step_inc"] == 3, w.pt_step)
+    w.zoom_inc_spin.setValue(10)
+    w.step_zoom_speed(1)
+    check("zoom keys step by the set increment", abs(w.zoom_speed - 0.6) < 1e-9 and w.cfg["zoom_step_inc"] == 10, w.zoom_speed)
+    w.cfg["pt_step_inc"], w.cfg["zoom_step_inc"] = "junk", 0
+    w.step_speed(-1)
+    w.step_zoom_speed(-1)
+    check("a bad increment in the config falls back / clamps", w.pt_step == 10 and abs(w.zoom_speed - 0.59) < 1e-9, (w.pt_step, w.zoom_speed))
+    w.cfg["pt_step_inc"], w.cfg["zoom_step_inc"] = 1, 5
+    w.set_speeds(zoom=0.5)
 
     w.set_speeds(step=8)
     w.manual_press("k", 1, 0)
@@ -200,9 +219,48 @@ def window_checks():
     check("choosing a layout loads its keys and shows it selected", w.binds.keys["home"][0] == int(Qt.Key_J) and w.layouts_combo.currentText() == "Ana")
     w._layout_delete()
     check("deleting a layout keeps the keys in use", "Ana" not in w.cfg["key_layouts"] and w.binds.keys["home"][0] == int(Qt.Key_J))
-    w._save_clicked()
+    w.open_settings()
+    w.settings_dialog.reject()  # closing Settings without Done still saves
     saved = appmod.load_config()
-    check("Save writes the speeds and keys without closing Settings", saved["pt_step"] == 12 and saved["zoom_speed"] == 0.77 and saved["keys"]["home"][0] == "J" and w.save_btn.text().startswith("Saved"))
+    check("closing Settings saves the speeds and keys", saved["pt_step"] == 12 and saved["zoom_speed"] == 0.77 and saved["keys"]["home"][0] == "J")
+    # a short window (125 % scaling on a 1080p screen) folds the rail tighter so it still doesn't scroll
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QScrollArea
+    sa = w.findChild(QScrollArea, "railScroll")
+    w.show()
+    for size in ((1440, 900), (1536, 780), (1440, 900)):  # compact only kicks in when roomy wouldn't fit (font sizes vary)
+        w.resize(*size)
+        for _ in range(6):
+            app.processEvents()
+        check(f"rail at {size[0]}x{size[1]} doesn't scroll", sa.verticalScrollBar().maximum() == 0, (w._rail_compact, sa.verticalScrollBar().maximum()))
+    check("back at 1440x900 the rail is roomy again", not w._rail_compact)
+    wheel = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, 120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+    check("the wheel reaches the speed dials (not handed to the rail's scroll area)", w.eventFilter(w.pan_slider, wheel) is False)
+    # a held key must not keep the camera moving after the window loses focus
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QKeyEvent
+    if QApplication.focusWidget():
+        QApplication.focusWidget().clearFocus()  # earlier checks leave a combo box focused, and keys are ignored then
+    w.isActiveWindow = lambda: True
+    w.eventFilter(None, QKeyEvent(QEvent.KeyPress, int(Qt.Key_D), Qt.NoModifier))
+    pump(0.3)
+    check("holding D pans right", w.cam.pt[0] > 0 and "key%d" % int(Qt.Key_D) in w.held, (w.cam.pt, w.held))
+    w.eventFilter(w, QEvent(QEvent.WindowDeactivate))
+    pump(0.6)
+    check("losing focus lets go of held keys and stops the pan", not any(k.startswith("key") for k in w.held) and w.cam.pt == (0.0, 0.0), (w.held, w.cam.pt))
+    w.eventFilter(None, QKeyEvent(QEvent.KeyPress, int(Qt.Key_E), Qt.NoModifier))
+    check("holding E zooms in", w.zoom_held == 1 and w.cam.z > 0, (w.zoom_held, w.cam.z))
+    w.eventFilter(w, QEvent(QEvent.WindowDeactivate))
+    check("losing focus stops a key zoom", w.zoom_held == 0 and w.cam.z == 0, (w.zoom_held, w.cam.z))
+    w.manual_press("remote:abc", 1, 0)
+    w.eventFilter(w, QEvent(QEvent.WindowDeactivate))
+    check("a phone-remote hold is left to the remote's own watchdog", "remote:abc" in w.held, w.held)
+    w.manual_release("remote:abc")
+    w.isActiveWindow = lambda: False
+    w.manual_press("key%d" % int(Qt.Key_A), -1, 0)
+    w.eventFilter(None, QKeyEvent(QEvent.KeyRelease, int(Qt.Key_A), Qt.NoModifier))
+    check("a key-up for a held key is handled even when the window isn't active", "key%d" % int(Qt.Key_A) not in w.held, w.held)
     w.worker.stop()
 
 

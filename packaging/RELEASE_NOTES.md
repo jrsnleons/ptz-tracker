@@ -1,6 +1,38 @@
-## PTZ Tracker 1.5.3
+## PTZ Tracker 1.6.0
 
 ### What's new
+- **Picture controls stay put.** Over the Canon API, controls such as light metering no longer disappear a couple of seconds after connecting ("not offered by this camera connection").
+- **Choose how far the speed keys step.** *Settings → Shortcuts* sets how many steps Pan / tilt slower / faster move (default 1) and how many % Zoom slower / faster move (default 5).
+- **Settings → Picture is gone.** Use the Picture panel on the main window (Canon API).
+
+### In 1.5.4
+- **Canon API works without a camera login.** The camera only lets a login ask for control priority, so without one the app got no session and preset names and picture changes never reached the camera. It now falls back to a normal session, like the camera's own web page.
+- **Preset names go to the camera.** Storing a preset from the app saves its name on the camera too.
+- **Preset recall in seconds.** Presets without their own speed can recall at the camera's saved speed, at a set speed, or arriving in a set number of seconds, like Canon's app.
+- **Image stabilizer** (Off / On / Powered IS) in the Picture panel.
+- **New keys** for gain up / down, colour temperature up / down and the next light metering mode. They start unset; pick keys in *Settings → Shortcuts*.
+- **Zoom speed in 5 % steps**, preset names no longer clip, and dragging on the video has more room for a straight sideways pan.
+- **Release (✕)** is greyed out unless someone is being followed, and its tooltip says what it does.
+- **PTZ + Program** (top bar) shows the Program monitor beside the PTZ view, inside the main window.
+- **Planner: each part has its own shot,** even when a song repeats it (two *Interlude*s can use different presets). Old plans start every repeat with the shot it had.
+- **Planner: the PTZ gets there first.** While the wide shot is on air, the PTZ moves to the preset the next slide needs, so the cut is immediate. A cue to the preset the PTZ is already on does nothing.
+- **Planner: right plan at a song change.** The director no longer falls back to the suggested shots (Wide, preset 1) on the first slides of a new song.
+- **Planner: slow zoom out** from one preset, without using a second preset, and **gain per slide** (e.g. 12 dB on a dark slide, put back afterwards).
+- **Planner: shot lists show the presets stored on the camera** (1–100), not just 1–20, and the white row highlight is gone.
+- **Export training data** (*Files* in the planner): every slide with its song, part, text and the shot used, as a `.jsonl` file.
+- **Update checks on Windows** use Windows' own certificate check, so a fresh PC can reach GitHub's download server.
+
+### In 1.5.3.2
+- **Picture panel sliders are easier to drag.** Gain, colour temperature and sharpness now have a full-width slider on their own row, and the − / + buttons show their symbols again.
+
+### In 1.5.3.1
+- **Linux build.** `PTZ-Tracker-x86_64.AppImage` runs on Fedora, Ubuntu and other distros (glibc 2.35+). Make it executable and run it; it adds itself to the app menu and updates itself like the Mac and Windows apps.
+- **New look.** Warmer booth colours, speed dials for pan/tilt and zoom, short animations, and a tidier planner and Settings.
+- **Keys let go when the window loses focus.** A camera move held on the keyboard stops if you click into another app, instead of carrying on.
+- **Phone remote: Unpair removes just that device.** It can't reconnect without the PIN.
+- **Safer updates.** A download that fails its checksum is deleted, never opened.
+
+### In 1.5.3
 - **Auto director.** Follows ProPresenter: each song part (verse, chorus, bridge…) gets a shot, and the app cuts the GoStream and moves the PTZ by itself. The worship audio is the backup cue. Turn it on with the *Auto director* switch or **F2**. A red tally on the video shows when the PTZ is on air.
 - **Planner** (top bar). Pick a shot for each part of each song, or for one lyric line. *Check plan* shows what will go on program. Parts you skip use the suggested shot for their type.
 - **Slow moves.** *New move* in a shot list makes a pan or a slow zoom-out from one preset to another over a set time (e.g. an audience pan 14 → 15). Fast and slow songs, and single parts, can set their own move time.

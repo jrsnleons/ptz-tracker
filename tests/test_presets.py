@@ -7,6 +7,8 @@ import sys
 import tempfile
 
 os.environ["HOME"] = os.environ["APPDATA"] = os.environ["LOCALAPPDATA"] = tempfile.mkdtemp()  # never touch the real config
+for _k in ("XDG_CONFIG_HOME", "XDG_STATE_HOME"):  # Linux reads these before HOME
+    os.environ.pop(_k, None)
 os.environ["PTZ_NO_UPDATE_CHECK"] = "1"
 
 from PySide6.QtCore import QEvent, Qt
@@ -129,10 +131,17 @@ def main():
     key(Qt.Key_B)
     check("B raises it", w.pt_step == step + 1)
     key(Qt.Key_F)
-    check("F lowers zoom speed by 10 %, not pan/tilt", abs(w.zoom_speed - (zoom - 0.1)) < 1e-9 and w.pt_step == step + 1)
+    check("F lowers zoom speed by 5 %, not pan/tilt", abs(w.zoom_speed - (zoom - 0.05)) < 1e-9 and w.pt_step == step + 1)
     key(Qt.Key_G)
     key(Qt.Key_G)
-    check("G raises it", abs(w.zoom_speed - (zoom + 0.1)) < 1e-9 and w.view._toast[0] == f"Zoom speed {round((zoom + 0.1) * 100)} %", w.view._toast)
+    check("G raises it", abs(w.zoom_speed - (zoom + 0.05)) < 1e-9 and w.view._toast[0] == f"Zoom speed {round((zoom + 0.05) * 100)} %", w.view._toast)
+    w._target_stat({})
+    no_target = w.release_btn.isEnabled()
+    w.worker.tracking_enabled = True
+    w._target_stat({"box": (0, 0, 10, 10)})
+    check("the release ✕ works only while someone is locked", not no_target and w.release_btn.isEnabled())
+    w.worker.tracking_enabled = False
+    w._target_stat({})
     check("unbound key is left alone", key(Qt.Key_J, press=False) is False and key(Qt.Key_K) is False)
     w.cam.log.clear()
     w.eventFilter(None, QKeyEvent(QEvent.KeyPress, int(Qt.Key_Comma), Qt.ControlModifier))
@@ -142,13 +151,15 @@ def main():
     class CanonCam(Cam):
         caps = frozenset({"preset_speed"})
 
-        def recall_preset(self, n, speed=None):
-            self.log.append(("recall", n, speed))
+        def recall_preset(self, n, speed=None, secs=None):
+            self.log.append(("recall", n, speed) if secs is None else ("recall", n, "secs", secs))
 
         def store_preset(self, n, name=None, speed=None):
             self.log.append(("store", n, speed))
+            self.names[n] = name
 
     w.cam = CanonCam()
+    w.cam.names = {}
     w.canon_api = object()  # any client: _canon_update only checks that one is connected
     w.cfg["preset_names"].pop("4", None)
     w._canon_update({"p.4.name.utf8": "Lectern", "p.5.name.utf8": "Choir"})
@@ -161,14 +172,21 @@ def main():
     check("recall sends a preset's own speed, else the camera's saved one", w.cam.log[-2:] == [("recall", 4, 30), ("recall", 5, None)], w.cam.log[-2:])
     w.preset(4, store=True)
     check("storing keeps the preset's speed", w.cam.log[-1] == ("store", 4, 30), w.cam.log[-1])
+    w.preset(5, store=True)
+    check("storing sends the name given here to the camera", w.cam.names[5] == "Band" and w.cam.log[-1] == ("store", 5, None), (w.cam.names, w.cam.log[-1]))
     check("the speed shows in the tooltip", "Recall speed 30" in w.preset_btns[3].toolTip())
     w._set_preset_speed(4, None)
     w.preset(4)
     check("clearing it goes back to the camera's saved speed", w.cam.log[-1] == ("recall", 4, None) and "4" not in w.cfg["preset_speeds"])
     w.canon_info = {"p.ptzspeed.min": "1", "p.ptzspeed.max": "90"}
     w._refresh_presets()
-    check("speed slider follows the camera's range, off by default", w.pspeed.slider.maximum() == 90 and w.pspeed_saved.isChecked() and not w.pspeed.isEnabled())
-    w.pspeed_saved.toggle()  # click() ignores a disabled rail
+    check("speed slider follows the camera's range, saved speed by default", w.pspeed.slider.maximum() == 90 and w.pmode.currentData() == "saved" and w.pspeed.isHidden())
+
+    def pick(mode):
+        w.pmode.setCurrentIndex(w.pmode.findData(mode))
+        w.pmode.activated.emit(w.pmode.currentIndex())
+
+    pick("speed")
     w.pspeed.slider.setValue(55)
     w.preset(7)
     w.preset(4)
@@ -176,9 +194,17 @@ def main():
     w._set_preset_speed(4, 30)
     w.preset(4)
     check("a preset's own speed beats the default", w.cam.log[-1] == ("recall", 4, 30))
+    pick("time")
+    w.ptime.slider.setValue(8)
+    w.preset(7)
+    w.preset(4)
+    check("time mode: presets arrive in the set seconds; a preset's own speed still wins",
+          w.cam.log[-2:] == [("recall", 7, "secs", 8), ("recall", 4, 30)] and w.cfg["preset_recall_secs"] == 8 and w.cfg["preset_speed_default"] is None, w.cam.log[-2:])
+    w._refresh_presets()
+    check("time mode shows again after a refresh", w.pmode.currentData() == "time" and not w.ptime.isHidden() and w.pspeed.isHidden())
     w._set_preset_speed(4, None)
-    w.pspeed_saved.toggle()  # click() ignores a disabled rail
-    check("ticking Camera's speed clears the default", w.cfg["preset_speed_default"] is None)
+    pick("saved")
+    check("Camera's saved speed clears the default speed and time", w.cfg["preset_speed_default"] is None and w.cfg["preset_recall_secs"] is None)
     w.cam = Cam()
     w._set_preset_speed(6, 50)
     w.preset(6)
@@ -190,6 +216,29 @@ def main():
     w.pspeed.slider.setValue(40)
     wheel = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
     check("the wheel is eaten over a slider", w.eventFilter(w.pspeed.slider, wheel) is True and w.pspeed.slider.value() == 40)
+    # preset pictures: storing takes one from the video; the tile paints it; clearing removes it
+    import numpy as np
+    from ptztracker import thumbs
+    w.cam = Cam()
+    w.store_mode = False
+    w._last_frame = np.full((1080, 1920, 3), 90, np.uint8)
+    w.preset(7, store=True)
+    check("storing a preset saves its picture", thumbs.has_thumb(7) and w.preset_btns[6].has_picture())
+    w.preset_btns[6].grab()  # paints the picture tile without error
+    w._clear_picture(7)
+    check("clearing a picture removes it", not thumbs.has_thumb(7) and not w.preset_btns[6].has_picture())
+    w._last_frame = None
+    w._take_picture(8)
+    check("no video, no picture", not thumbs.has_thumb(8))
+    w._last_frame = np.full((1080, 1920, 3), 90, np.uint8)
+    w._recalled = 9
+    w.poller = None
+    w._picture_after_recall(9)
+    check("a recall with no picture fills it once the camera is there", thumbs.has_thumb(9))
+    w._recalled = 3
+    w._picture_after_recall(11)
+    check("no picture if the camera has moved on", not thumbs.has_thumb(11))
+
     w.worker.stop()
     print("all passed" if ok else "SOME FAILED")
     sys.exit(0 if ok else 1)

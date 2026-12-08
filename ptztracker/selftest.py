@@ -66,6 +66,22 @@ def run(out_path):
         f.close()
         return f"library loaded, {len(names)} sources visible: {', '.join(names) or 'none'}"
 
+    def ndi_hx_decoder():
+        """Linux only: libndi decodes NDI|HX (H.264/HEVC) with FFmpeg 7's libavcodec.so.61 from its own folder."""
+        import ctypes
+        import glob
+        import os
+
+        import cyndilib
+
+        libs = glob.glob(os.path.join(os.path.dirname(cyndilib.__file__), "..", "**", "libndi*.so*"), recursive=True)
+        assert libs, "libndi not found"
+        found = [os.path.join(os.path.dirname(l), "libavcodec.so.61") for l in libs]
+        found = [f for f in found if os.path.exists(f)]
+        assert found, "libavcodec.so.61 is not next to libndi (packaging/linux/ffmpeg_ndi.sh)"
+        ctypes.CDLL(found[0])  # loads, with its libavutil.so.59
+        return found[0]
+
     def detector():
         d = HeadDetector(default_model_path())
         dets = d.detect(np.random.randint(0, 255, (1080, 1920, 3), np.uint8))
@@ -119,6 +135,10 @@ def run(out_path):
         return f"page served ({len(page)} bytes), QR code renders"
 
     check("NDI", ndi)
+    from . import platform_paths
+
+    if platform_paths.IS_LINUX:
+        check("NDI|HX decoder", ndi_hx_decoder)
     check("detector", detector)
     check("icon", icon)
     check("remote control", remote)

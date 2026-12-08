@@ -8,7 +8,7 @@ import time
 import cv2
 import numpy as np
 
-from .platform_paths import IS_MAC, IS_WIN, config_dir, webcam_backends
+from .platform_paths import IS_MAC, IS_WIN, config_dir, preload_ndi_hx_decoder, webcam_backends
 
 log = logging.getLogger(__name__)
 
@@ -68,6 +68,8 @@ try:
     from cyndilib.receiver import Receiver
     from cyndilib.video_frame import VideoFrameSync
     from cyndilib.wrapper.ndi_recv import RecvBandwidth, RecvColorFormat
+
+    preload_ndi_hx_decoder()  # Linux: lets libndi's FFmpeg 7 load (NDI|HX = the camera's H.264)
 
     HAVE_NDI = True
 except Exception:  # pragma: no cover - NDI is optional

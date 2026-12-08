@@ -10,6 +10,8 @@ import tempfile
 import time
 
 os.environ["HOME"] = os.environ["APPDATA"] = os.environ["LOCALAPPDATA"] = tempfile.mkdtemp()  # never touch the real config
+for _k in ("XDG_CONFIG_HOME", "XDG_STATE_HOME"):  # Linux reads these before HOME
+    os.environ.pop(_k, None)
 os.environ["PTZ_NO_UPDATE_CHECK"] = "1"
 
 import numpy as np
@@ -143,6 +145,30 @@ def test_server(app):
     check("leaving is reported", len(left) == 1)
     check("pairing is reported with the device name", paired == ["Test iPad"])
 
+    srv.set_pin("4817")  # clears the lockout left by the wrong-PIN test
+
+    async def unpair_one(first_token):
+        async with aiohttp.ClientSession() as s:
+            async with s.post(base + "/api/pair", json={"pin": "4817", "name": "Phone"}) as r:
+                phone_token = (await r.json())["token"]
+            async with s.ws_connect(base + f"/ws?token={phone_token}") as ws:
+                for _ in range(20):
+                    if len(srv.clients) == 1:
+                        break
+                    await asyncio.sleep(0.1)
+                tok = srv.unpair(next(iter(srv.clients)))
+                check("unpair returns that device's token", tok == phone_token)
+                await ws.receive(timeout=2)
+                check("the device is closed with 4003 (forget your token)", ws.close_code == 4003, ws.close_code)
+            async with s.get(base + "/api/check", params={"token": phone_token}) as r:
+                check("its token no longer works", r.status == 401)
+            async with s.get(base + "/api/check", params={"token": first_token}) as r:
+                check("the other paired device is untouched", r.status == 200)
+            return phone_token
+
+    loop.run_until_complete(unpair_one(token))
+    check("unpair of a device that has gone is a no-op", srv.unpair("nope") is None)
+
     srv.set_tokens({})
 
     async def unpaired():
@@ -161,6 +187,32 @@ def test_window(app):
     w.cam = cam = Cam()
     r = w.remote
 
+    # driver lease: the PC drives until a remote takes control; Stop always works
+    r.on_command("c1", {"t": "act", "a": "preset", "n": 3, "store": False})
+    check("a remote can't move the camera before taking control", ("recall", 3) not in cam.log, cam.log)
+    r.on_command("c1", {"t": "act", "a": "stop"})
+    check("...but Stop always works", cam.log and cam.log[-1] == ("stop",), cam.log[-2:])
+    r.on_command("c1", {"t": "act", "a": "take"})
+    check("Take control hands it to that remote", r.lease.holder == "c1")
+    r.on_command("c2", {"t": "joy", "x": 1.0, "y": 0.0})
+    check("another remote is ignored", "remote:c2" not in w.held)
+    r.on_command("c2", {"t": "act", "a": "take"})
+    check("...until it takes control itself", r.lease.holder == "c2")
+    r.on_command("c2", {"t": "joy", "x": 1.0, "y": 0.0})
+    w._pc_input()
+    check("input on the PC takes it back and lets go of the remote's hold", r.lease.holder == "pc" and "remote:c2" not in w.held)
+    r.on_command("c2", {"t": "act", "a": "take"})
+    r.on_left("c2")
+    check("a driving remote that disconnects hands control back to the PC", r.lease.holder == "pc")
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    r.on_command("c1", {"t": "act", "a": "take"})
+    click = QMouseEvent(QEvent.MouseButtonPress, QPointF(5, 5), QPointF(5, 5), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    w.eventFilter(w.preset_btns[0], click)
+    check("a click in the PC window takes control back", r.lease.holder == "pc")
+    cam.log.clear()
+    r.on_command("c1", {"t": "act", "a": "take"})
+
     r.on_command("c1", {"t": "joy", "x": 1.0, "y": 0.0})
     pump(app, 0.15)
     check("joystick moves the camera and pauses tracking output", any(e[0] == "pt" and e[1] > 0 for e in cam.log) and w.worker.manual_active, cam.log[-3:])
@@ -177,6 +229,7 @@ def test_window(app):
     check("another device letting go doesn't stop this zoom", w.zoom_held == 1)
     r.on_left("c1")
     check("disconnecting stops its zoom", w.zoom_held == 0 and cam.log[-1] == ("zoom", 0))
+    r.on_command("c1", {"t": "act", "a": "take"})  # it reconnected
 
     r.on_command("c1", {"t": "focus", "d": -1})
     pump(app, 0.5)
@@ -224,6 +277,10 @@ def test_window(app):
     r.enable_check.setChecked(True)
     check("turning it on starts the server", r.server is not None and r.server.running, r.server and r.server.error)
     check("the tab shows the address and PIN", r.url_label.text().startswith("http://") and r.pin_label.text() == r.cfg["pin"])
+    r.cfg["tokens"]["t1"] = "Old phone"
+    r.server.unpair = lambda cid: "t1"   # stand-in: no device is connected in this test
+    r.unpair("x")
+    check("Unpair drops the device from the saved tokens", "t1" not in r.cfg["tokens"])
     old = r.cfg["pin"]
     while r.cfg["pin"] == old:
         r.new_pin()

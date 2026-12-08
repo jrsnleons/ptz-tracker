@@ -29,13 +29,17 @@ DEFAULT_CONFIG = {
     "visca_port": 52381,
     "visca_raw": False,
     "zoom_scaled_speed": True,  # slow pan/tilt down when zoomed in
+    "pt_step_inc": 1,  # Pan / tilt slower / faster keys move this many of the 16 steps
+    "zoom_step_inc": 5,  # Zoom slower / faster keys move the zoom speed this many %
     "keys": {},  # action -> [keys]; missing actions use keys.DEFAULTS
     "key_layouts": {},  # name -> saved "keys" dict
     "video_drive": True,  # drag on the video moves the camera (speed = drag length); a click off a head aims there
     "preset_names": {},  # "3": "Pulpit"; the camera's own names show when there is none
     "preset_speeds": {},  # "3": 40; recall speed in camera units (Canon API), else the camera's saved speed
     "preset_speed_default": None,  # recall speed for presets without their own; None = the camera's saved speed
+    "preset_recall_secs": None,  # Canon API: presets without their own speed arrive in this many seconds; beats the default speed
     "monitor_ndi": "",  # NDI source shown in the Program monitor window
+    "monitor_docked": False,  # Program monitor sits left of the PTZ view (PTZ + Program)
     "picture": {},  # camera -> last picture values sent
     "looks": {},  # name -> picture values
     "update_auto": True,
@@ -47,6 +51,8 @@ DEFAULT_CONFIG = {
     "tracking": asdict(TrackSettings()),
     "stage": asdict(StageSettings()),
     "remote": {},  # phone/tablet remote control; remote_ui.DEFAULTS fills it in
+    "chapters": {},  # sermon markers options; chapters_ui.DEFAULTS fills it in
+    "obs": {},  # OBS tally (address, password, PTZ source); obs_link.DEFAULTS fills it in
     "director": {
         "wide_input": 2,  # GoStream input of the fixed wide camera
         "ptz_input": 3,  # GoStream input of this PTZ
@@ -55,7 +61,10 @@ DEFAULT_CONFIG = {
         "propresenter": "",  # "host:port" of ProPresenter's network API; blank = audio only
         "glide_secs": 5,  # PTZ -> PTZ on air: seconds the camera takes to reach the next preset
     },
-    "director_plans": {},  # ProPresenter presentation uuid -> {"name", "parts": {group: shot}, "slides": {index: shot}}
+    # ProPresenter presentation uuid -> {"name", "parts": {"Chorus#2": shot}, "slides": {index: shot}, "secs",
+    # "part_secs", "slide_secs", "part_gain", "slide_gain"}. Part keys are per occurrence ("Interlude#2"); older plans
+    # keyed parts by name ("Interlude"), which still applies to every occurrence until the planner splits it.
+    "director_plans": {},
 }
 
 

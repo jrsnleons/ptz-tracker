@@ -162,6 +162,24 @@ def main():
             f"(recalls accepted {cam.recalls_accepted}, dropped {cam.recalls_dropped})"
         )
 
+    # the trip reports how far along it is: rises to 1 by the time it arrives
+    cam = SimCamera("obey")
+    with cam.lock:
+        cam.presets[10] = [HOME["pan"], HOME["tilt"], HOME["hfov"]]
+    poller = SimPoller(cam)
+    h = Homing(cam, poller, 10, HOME)
+    seen = []
+    t0 = time.monotonic()
+    while not h.step() and time.monotonic() - t0 < 30:
+        poller.latest()
+        if h.progress is not None:
+            seen.append(h.progress)
+        time.sleep(1 / 30)
+    cam.close()
+    ok = bool(seen) and all(0.0 <= x <= 1.0 for x in seen) and h.progress is not None and h.progress > 0.9
+    failures += not ok
+    print(f"{'PASS' if ok else 'FAIL'}  homing progress stays 0..1 and ends near 1 ({len(seen)} readings, last {h.progress})")
+
     # geometry round trip: pixel -> angle -> pixel must come back to the same pixel
     from ptztracker.stage import angle_to_pixel, pixel_to_angle
 

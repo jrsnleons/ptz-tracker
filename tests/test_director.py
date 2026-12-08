@@ -40,7 +40,7 @@ def parts_and_plans():
     check("unknown name", part_type("Ending Vamp") == "tag" and part_type("Announcements") == "other")
 
     flat = director.flatten(SONG)
-    check("flatten keeps ProPresenter order", [t for _, _, t in flat][:3] == ["line a", "line b", "chorus a"])
+    check("flatten keeps ProPresenter order", [f[2] for f in flat][:3] == ["line a", "line b", "chorus a"])
     check("first slide cues its part", director.cue_at(flat, {}, DEFAULTS, 0, None) == 1)
     check("same part, next line: no switch", director.cue_at(flat, {}, DEFAULTS, 1, 0) is None)
     check("new part cues", director.cue_at(flat, {}, DEFAULTS, 2, 1) == "wide")
@@ -202,7 +202,7 @@ def propresenter():
     got = [g["name"] for g in pp.presentation("S1", "A1")[1]]
     check("arrangement order, repeats included", got == ["Chorus", "Verse 1", "Chorus"], got)
     check("arrangement by name too", [g["name"] for g in pp.presentation("S1", "Sunday")[1]] == got)
-    check("live arrangement from the playlist item", pp.live_arrangement("S1") == "A1" and pp.live_arrangement("S2") == "")
+    check("live arrangement from the playlist item", pp.live_arrangement("S1") == "A1" and pp.live_arrangement("S2") is None)
     check("missing presentation -> None", pp.presentation("nope") is None)
     check("slide index", pp.slide_index() == ("S1", "Amazing Grace", 1))
     check("active playlist in order, headers skipped",
@@ -254,8 +254,96 @@ def tally_states():
     check("PTZ preset on program: live", director.tally(d) == "live")
 
 
+def planner_notes():
+    song = [{"name": "Verse", "slides": ["v"]}, {"name": "Interlude", "slides": [""]},
+            {"name": "Chorus", "slides": ["c"]}, {"name": "Interlude", "slides": ["", ""]}]  # fmt: skip
+    flat = director.flatten(song)
+    check("each occurrence has its own key", [f[3] for f in flat] == ["Verse#1", "Interlude#1", "Chorus#1", "Interlude#2", "Interlude#2"])
+    old = {"parts": {"Interlude": 5, "Gone": 9}, "part_secs": {"Interlude": 7}}
+    check("old per-name plan still applies to every occurrence",
+          director.cue_at(flat, old, DEFAULTS, 1, 0) == 5 and director.cue_at(flat, old, DEFAULTS, 3, 2) == 5)
+    director.split_parts(old, song)
+    check("split keeps every value, per occurrence",
+          old == {"parts": {"Interlude#1": 5, "Interlude#2": 5, "Gone": 9}, "part_secs": {"Interlude#1": 7, "Interlude#2": 7}}, old)
+    old["parts"]["Interlude#2"] = 6
+    check("one occurrence changes alone",
+          director.cue_at(flat, old, DEFAULTS, 1, 0) == 5 and director.cue_at(flat, old, DEFAULTS, 3, 2) == 6)
+
+    plan = {"part_gain": {"Interlude#2": 12}, "slide_gain": {"0": 9}}
+    check("gain: slide, then part, else camera's",
+          [director.gain_at(flat, plan, i) for i in range(5)] == [9, None, None, 12, 12])
+
+    seq, _ = director.plan_sequence(song, {"parts": {"Verse#1": "4>5/10", "Interlude#1": 5, "Chorus#1": 5}}, DEFAULTS)
+    check("PTZ -> same preset: not a switch", [s for _, _, s in seq] == ["4>5/10", 3], seq)
+
+    d = Director(2, 3, DEFAULTS)
+    d.on_air, d.ptz_at, d.last_switch = 5, 5, 0.0
+    d.cue(5, 10.0)
+    check("same preset already on air: nothing sent", d.tick(10.0) == [] and d.want is None)
+    d.on_air = "14>5/10"
+    d.cue(5, 20.0)
+    check("move ended on that preset: nothing sent", d.tick(20.0) == [] and d.on_air == 5)
+
+    check("zoom out parsed", director.parse_zoom(director.zoom_out(5, 20)) == (5, 20) and director.parse_zoom("5>6/2") is None)
+    check("zoom out name", director.shot_name("5~20") == "PTZ 5, zoom out (20 s)", director.shot_name("5~20"))
+    d.cue("5~20", 30.0)
+    check("zoom out from the preset on air: no recall", d.tick(30.0) == [("zoomout", 20)] and d.ptz_at is None)
+    d.cue(5, 40.0, secs=8)
+    check("back to the preset after a zoom out glides in", d.tick(40.0) == [("glide", 5)])
+    d = Director(2, 3, DEFAULTS)
+    d.on_air, d.last_switch = "wide", -10.0
+    d.cue("7~15", 0.0)
+    check("zoom out from wide: preset off air", d.tick(0.0) == [("preset", 7)])
+    check("then cut and zoom out", d.tick(1.5, settled=True) == [("cut", 3), ("zoomout", 15)])
+
+    # live service notes
+    d = Director(2, 3, DEFAULTS)
+    d.on_air, d.last_switch = "wide", -10.0
+    d.cue(4, 0.0)
+    check("recall", d.tick(0.0) == [("preset", 4)])
+    check("cut once the readout is still, without waiting for the whole move", d.tick(1.2, settled=True) == [("cut", 3)])
+
+    d = Director(2, 3, DEFAULTS)
+    d.on_air, d.last_switch = "wide", -10.0
+    d.cue("wide", 0.0, next_shot="9>10/20")
+    check("pre-roll: next slide's start preset, while wide is on", d.tick(0.0) == [("preset", 9)])
+    check("pre-roll once", d.tick(0.5, settled=False) == [] and d.tick(2.0, settled=True) == [])
+    d.cue("9>10/20", 5.0)
+    check("cue slide: cut at once, then glide", d.tick(5.0, settled=True) == [("cut", 3), ("glide", 10)])
+    d.cue("wide", 20.0, next_shot=6)
+    check("no pre-roll while the PTZ is on program", d.tick(20.0) == [("cut", 2)] and d.tick(20.5) == [])
+    check("pre-roll after the dissolve", d.tick(21.6) == [("preset", 6)])
+    seen = []
+    d2 = Director(2, 3, DEFAULTS)
+    d2.cue = lambda shot, now, secs=None, next_shot=None: seen.append((shot, next_shot))
+    director.slide_cue(d2, {}, "K", SONG, 1, 0, 0.0)
+    check("slide cue tells the next slide's shot", seen == [(None, "wide")], seen)
+
+    w = director.ProPresenterWatch("127.0.0.1:1", lambda *a: None)
+    answers = [None, None, "A1"]
+    w.pp.live_arrangement = lambda uuid: answers.pop(0)
+    check("song change: asks again until the playlist item catches up", w._arrangement("S1") == "A1" and not answers)
+    w.pp.live_arrangement = lambda uuid: None
+    check("never catches up: no arrangement", w._arrangement("S1") == "")
+
+    from ptztracker.planner_ui import stored_presets
+    check("shot lists: only stored presets", stored_presets({3: "Leader", 42: "WL"}.get) == [3, 42])
+    check("camera list unknown: 1-20", stored_presets(lambda n: "") == list(range(1, 21)))
+
+    plans = {"S1/A1": {"parts": {"Title#1": 15}, "slides": {"0": 5}}}
+    check("arrangement unknown: the song's arrangement plan still applies (parts)",
+          director.plan_for(plans, "S1") == {"parts": {"Title#1": 15}})
+
+    rows = director.training_rows("Song", song, {"parts": {"Interlude#2": 6}, "part_gain": {"Interlude#2": 12}}, DEFAULTS)
+    check("training rows: one per slide, shot on program",
+          [(r["part_key"], r["cue"], r["shot"], r["gain_db"]) for r in rows]
+          == [("Verse#1", 1, 1, None), ("Interlude#1", 3, 3, None), ("Chorus#1", "wide", "wide", None),
+              ("Interlude#2", 6, 6, 12), ("Interlude#2", None, 6, 12)], rows)  # fmt: skip
+
+
 def main():
     parts_and_plans()
+    planner_notes()
     state_machine()
     audio()
     propresenter()

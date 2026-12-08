@@ -8,6 +8,8 @@ import tempfile
 import time
 
 os.environ["HOME"] = os.environ["APPDATA"] = os.environ["LOCALAPPDATA"] = tempfile.mkdtemp()  # never touch the real config
+for _k in ("XDG_CONFIG_HOME", "XDG_STATE_HOME"):  # Linux reads these before HOME
+    os.environ.pop(_k, None)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("PTZ_NO_UPDATE_CHECK", "1")
 
@@ -61,6 +63,13 @@ def main(out):
     w._show_frame(data)
     app.processEvents()
     w.grab().save(os.path.join(out, "main.png"))
+    # motion states: stacked toasts, the track button looking for a head, the homing banner with its progress
+    w.view.toast("Pan / tilt speed 9")
+    w.view.toast("Preset keys 11–20")
+    time.sleep(0.3)
+    w._show_frame(dict(data, box=None, stage_state="homing", home_progress=0.6))
+    app.processEvents()
+    w.grab().save(os.path.join(out, "motion.png"))
     w.set_tracking(False)
     time.sleep(0.3)
     w._show_frame(data)

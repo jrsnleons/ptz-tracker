@@ -10,7 +10,7 @@ from dataclasses import asdict, fields
 
 import numpy as np
 
-from PySide6.QtCore import QEvent, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, Qt, QTime, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QIcon
 from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
 from PySide6.QtWidgets import (
@@ -32,16 +32,19 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QScrollBar,
     QSpinBox,
+    QSplitter,
     QStackedWidget,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from . import anim, canon_http, director, gostream, keys, motion, picture, platform_paths
+from . import anim, canon_http, director, gostream, keys, motion, platform_paths, thumbs
 from .monitor_ui import MonitorWindow
 from .planner_ui import PlannerWindow
 from .remote_ui import RemoteControl
+from .obs_ui import OBSControl
+from .chapters_ui import ChaptersControl
 from . import ptz as ptzmod
 from .detector import HeadDetector, default_model_path
 from .sources import HAVE_NDI, CVSource, NDIFinder, NDISource
@@ -49,9 +52,9 @@ from .stage import StageBounds, StageSettings, pixel_to_angle
 from .tracking import TrackSettings
 from .config import load_config, save_config
 from .video_view import VideoView
-from .picture_panel import CanonPicturePanel
+from .picture_panel import CONTROLS as PIC_CONTROLS, CanonPicturePanel
 from .update_ui import UpdateMixin
-from .widgets import DIM, GROUND, MOD, AMBER, GREEN, Disclosure, KeyButton, STYLE, Switch, TrackButton, dark_palette, dot_icon, hold_button, label, nofocus, resource_path, section, set_flag, setting, slider, stat, tile
+from .widgets import PresetButton, DIM, GROUND, INK2, LINE, MOD, AMBER, OK, RED, Dial, line_icon, Disclosure, check_address, dial, KeyButton, STYLE, Switch, TrackButton, dark_palette, dot_icon, hold_button, label, nofocus, resource_path, section, set_flag, setting, slider, stat, tile
 from .worker import TrackerWorker
 
 
@@ -103,6 +106,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.cam = ptzmod.PTZBase()
         self.held = {}  # manual direction keys/buttons currently held -> (pan, tilt)
         self.zoom_held = 0
+        self._key_zoom = False  # zoom_held was started by a key (not the remote), see _release_keys
+        self._key_focus = False  # a focus key is down
         self.store_mode = False
         self.binds = keys.Binds(self.cfg.get("keys"))
         if not isinstance(self.cfg.get("key_layouts"), dict):
@@ -117,10 +122,6 @@ class MainWindow(UpdateMixin, QMainWindow):
         self._widest_hfov = 0.0
         self.ramp_timer = QTimer(self, interval=33, timeout=self._manual_tick)  # ~30 Hz, only runs while moving
         self.bank = 0  # preset bank the number keys address: 0 = slots 1-10, 1 = 11-20
-        self.pic = picture.clean(None)
-        self.pic_key = ""
-        self.pic_dirty = set()
-        self.pic_timer = QTimer(self, singleShot=True, interval=100, timeout=self._pic_flush)
         self.canon_api = None  # Canon web API (presets, picture, position) whenever the Camera IP is set
         self.canon_info = {}
         self.release = None  # newer Release found by the update check
@@ -135,6 +136,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.planner = None
         self.monitor = None
         self.dir_timer = QTimer(self, interval=100, timeout=self._director_tick)
+        self.zoom_out_end = QTimer(self, singleShot=True, timeout=lambda: self.cam.zoom(0))  # ends a director slow zoom out
+        self.gain_boost = self.gain_before = None  # planner gain on now (dB) / the camera's gain before it (raw)
         self.pp_slide.connect(self._pp_slide)
 
         self.detector = HeadDetector(default_model_path())
@@ -160,6 +163,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.update_progress.connect(self._update_progress)
         self.update_ready.connect(self._update_ready)
         self.remote = RemoteControl(self)
+        self.obs = OBSControl(self)
+        self.chapters = ChaptersControl(self)
         self.settings_dialog = self._settings_dialog()  # builds the camera options the connect card refers to
 
         # video with the connect card floating over it until a camera is connected
@@ -176,7 +181,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.drive_btn.setCheckable(True)
         self.drive_btn.setChecked(self.cfg["video_drive"])
         self.drive_btn.setText("Camera control: On" if self.cfg["video_drive"] else "Camera control: Off")
-        self.drive_btn.setToolTip("Off: a click picks the head to follow; drag and scroll on the video do nothing")
+        self.drive_btn.setToolTip("On: drag on the video to pan and tilt (longer drag = faster); click a spot to turn the camera there.\nOff: a click picks the head to follow; drag and scroll do nothing")
         self.drive_btn.toggled.connect(self.set_video_drive)
         bar = QHBoxLayout()
         bar.setContentsMargins(16, 0, 16, 12)
@@ -186,7 +191,10 @@ class MainWindow(UpdateMixin, QMainWindow):
         left = QVBoxLayout()
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(0)
-        left.addWidget(video, 1)
+        self.splitter = QSplitter(Qt.Horizontal)  # Program monitor docks left of the PTZ view
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.addWidget(video)
+        left.addWidget(self.splitter, 1)
         left.addLayout(bar)
 
         self.rail = self._rail()
@@ -196,6 +204,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setFixedWidth(392)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._rail_vp, self._rail_compact, self._rail_full = scroll.viewport(), False, 0  # see _fit_rail
 
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
@@ -215,7 +224,9 @@ class MainWindow(UpdateMixin, QMainWindow):
 
         self._slow_secs = 0  # seconds in a row the video ran slow (turns animations off while it lasts)
         self.stage_status = label("", "muted")
+        self.perf = label("", "perf")
         self.statusBar().addPermanentWidget(self.stage_status)
+        self.statusBar().addPermanentWidget(self.perf)
         self.statusBar().setSizeGripEnabled(False)
         self.resize(1440, 900)
 
@@ -227,6 +238,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.status_timer.start()
         if self.finder:
             QTimer.singleShot(1500, self._refresh_ndi)
+            self.dock_btn.setChecked(self.cfg["monitor_docked"])
         if not os.environ.get("PTZ_NO_UPDATE_CHECK"):
             QTimer.singleShot(10_000, self._auto_check)  # not at launch, so it never slows startup
             QTimer(self, interval=6 * 3600 * 1000, timeout=self._auto_check).start()
@@ -234,6 +246,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.statusBar().showMessage(f"Detector ready on {self.detector.provider.replace('ExecutionProvider', '')}")
         if self.cfg["remote"]["enabled"]:
             self.remote.start()
+        self.obs.start()
         QApplication.instance().installEventFilter(self)
 
     def _status(self, msg):
@@ -247,6 +260,8 @@ class MainWindow(UpdateMixin, QMainWindow):
             log.exception("could not draw a frame")
         finally:
             self.worker.gui_busy = False
+        self._last_frame = data.get("frame")  # for preset pictures
+        self._frame_at = time.monotonic()  # for the preflight video check
         self.remote.frame(data)
         now = time.monotonic()
         if now - self._perf_at > 0.5:
@@ -264,8 +279,11 @@ class MainWindow(UpdateMixin, QMainWindow):
         h = QHBoxLayout(bar)
         h.setContentsMargins(18, 0, 16, 0)
         h.setSpacing(8)
-        h.addWidget(label("PTZ TRACKER", "brand"))
-        h.addSpacing(8)
+        self.clock = label("", "clock")
+        self.clock.setToolTip("Time on this computer")
+        self.clock.setText(QTime.currentTime().toString("h:mm AP"))
+        h.addWidget(self.clock)
+        h.addSpacing(10)
         self.chip = nofocus(QPushButton("Not connected"))
         self.chip.setObjectName("chip")
         menu = QMenu(self.chip)
@@ -274,31 +292,51 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.chip.setMenu(menu)
         h.addWidget(self.chip)
         h.addStretch(1)
-        self.perf = label("", "perf")
-        h.addWidget(self.perf)
-        h.addSpacing(12)
-        mon = nofocus(QPushButton("Monitor"))
-        mon.setObjectName("link")
-        mon.setToolTip("Watch a second NDI source (e.g. the program feed) in its own window")
-        mon.clicked.connect(self.open_monitor)
-        mon.setEnabled(bool(self.finder))
-        h.addWidget(mon)
-        plan = nofocus(QPushButton("Planner"))
-        plan.setObjectName("link")
-        plan.setToolTip("Plan the camera shots for each song before the service")
-        plan.clicked.connect(self.open_planner)
-        h.addWidget(plan)
-        h.addSpacing(8)
         self.director_btn = nofocus(Switch("Auto director"))
         self.director_btn.setToolTip("Cut the GoStream and move this camera by itself, following the song plan")
         self.director_btn.toggled.connect(self.set_director)
         h.addWidget(self.director_btn)
-        h.addSpacing(12)
+        h.addSpacing(14)
+        nav = QFrame()
+        nav.setObjectName("nav")
+        nav.setFixedHeight(38)
+        nh = QHBoxLayout(nav)
+        nh.setContentsMargins(4, 4, 4, 4)
+        nh.setSpacing(2)
+        mon = nofocus(QPushButton("Monitor"))
+        mon.setObjectName("seg")
+        mon.setToolTip("Watch a second NDI source (e.g. the program feed) in its own window")
+        mon.clicked.connect(self.open_monitor)
+        mon.setEnabled(bool(self.finder))
+        self.dock_btn = nofocus(QPushButton("PTZ + Program"))
+        self.dock_btn.setObjectName("seg")
+        self.dock_btn.setCheckable(True)
+        self.dock_btn.setToolTip("Show the Program monitor beside the PTZ view, inside this window")
+        self.dock_btn.toggled.connect(self.set_monitor_docked)
+        self.dock_btn.setEnabled(bool(self.finder))
+        nh.addWidget(self.dock_btn)
+        nh.addWidget(mon)
+        pre = nofocus(QPushButton("Check"))
+        pre.setObjectName("seg")
+        pre.setToolTip("Preflight: check the camera, video, ProPresenter, GoStream and OBS before the service")
+        pre.clicked.connect(self.open_preflight)
+        nh.addWidget(pre)
+        chap = nofocus(QPushButton("Chapters"))
+        chap.setObjectName("seg")
+        chap.setToolTip("Sermon markers: chapter times for the YouTube description")
+        chap.clicked.connect(lambda: self.chapters.open())
+        nh.addWidget(chap)
+        plan = nofocus(QPushButton("Planner"))
+        plan.setObjectName("seg")
+        plan.setToolTip("Plan the camera shots for each song before the service")
+        plan.clicked.connect(self.open_planner)
+        nh.addWidget(plan)
         gear = nofocus(QPushButton("Settings"))
-        gear.setObjectName("chip")
+        gear.setObjectName("seg")
         gear.setToolTip(f"Settings ({MOD}+,)" if MOD == "Ctrl" else "Settings (⌘,)")
         gear.clicked.connect(lambda: self.open_settings())
-        h.addWidget(gear)
+        nh.addWidget(gear)
+        h.addWidget(nav)
         return bar
 
     def _set_connected(self, on):
@@ -310,7 +348,7 @@ class MainWindow(UpdateMixin, QMainWindow):
             ctrl = self.control_kind.currentText()
             where = f" · {ctrl} {self.ip_edit.text().strip()}" if ctrl in ("VISCA over IP", "Canon API") else f" · {ctrl}"
             self.chip.setText(f"{self.source.name}{where}")
-            self.chip.setIcon(dot_icon(GREEN))
+            self.chip.setIcon(dot_icon(OK))
             if QApplication.focusWidget():
                 QApplication.focusWidget().clearFocus()  # so the camera keys work straight away
         else:
@@ -363,6 +401,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.control_kind.setCurrentText(self.cfg["control"])
         self.ip_edit = QLineEdit(self.cfg["camera_ip"])
         self.ip_edit.setPlaceholderText("Camera IP address")
+        check_address(self.ip_edit)
         row = QHBoxLayout()
         row.addWidget(self.control_kind)
         row.addWidget(self.ip_edit, 1)
@@ -391,6 +430,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         msg = f"Found {len(names)} NDI source{'s' if len(names) != 1 else ''} on the network"
         if not names and platform_paths.IS_WIN:
             msg += ". If the camera is on, allow PTZ Tracker through Windows Firewall, or type its name above."
+        elif not names and platform_paths.IS_LINUX:
+            msg += ". If the camera is on, check avahi-daemon is running and firewalld allows mDNS, or type its name above."
         self.card_status.setText(msg)
 
     def connect_camera(self):
@@ -458,7 +499,6 @@ class MainWindow(UpdateMixin, QMainWindow):
         self._refresh_presets()
         self.view.image = None
         self.perf.setText("")
-        self._picture_refresh()
         self._set_connected(False)
 
     def _no_video_hint(self):
@@ -467,7 +507,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         if time.monotonic() - self._connected_at < NO_VIDEO_HINT:
             return
         if isinstance(self.source, NDISource):
-            fw = " Allow PTZ Tracker through Windows Firewall (Private networks)." if platform_paths.IS_WIN else ""
+            fw = (" Allow PTZ Tracker through Windows Firewall (Private networks)." if platform_paths.IS_WIN
+                  else " Check firewalld lets NDI through (TCP 5960-5990, mDNS)." if platform_paths.IS_LINUX else "")
             hint = f"No video from {self.source.name} yet. Check the camera is on and on this network.{fw}"
         else:
             hint = f"No video from {self.source.name} yet. Close other apps using it, or try another source."
@@ -478,6 +519,7 @@ class MainWindow(UpdateMixin, QMainWindow):
             log.warning("connected to %s but no frames after %.0f s", self.source.name, NO_VIDEO_HINT)
 
     def _refresh_status(self):
+        self.clock.setText(QTime.currentTime().toString("h:mm AP"))
         self._no_video_hint()
         slow = self.source is not None and self.view.image is not None and getattr(self, "_fps", 99) < 15
         self._slow_secs = self._slow_secs + 1 if slow else 0
@@ -502,6 +544,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         v = QVBoxLayout(rail)
         v.setContentsMargins(4, 16, 16, 16)
         v.setSpacing(10)
+        self._rail_v = v
         v.addWidget(self._status_tile())
         v.addWidget(self._preset_box())
         v.addWidget(self._manual_box())
@@ -514,17 +557,21 @@ class MainWindow(UpdateMixin, QMainWindow):
     def _pill_bar(self):
         bar = QFrame()
         bar.setObjectName("pillbar")
-        bar.setStyleSheet("QFrame#pillbar { background: rgba(14, 15, 16, 215); border-radius: 24px; }")
         h = QHBoxLayout(bar)
         h.setContentsMargins(6, 6, 6, 6)
         h.setSpacing(6)
-        rel = nofocus(QPushButton("✕"))
+        rel = self.release_btn = nofocus(QPushButton())
+        rel.setEnabled(False)  # only while someone is locked: with no target it has nothing to release
+        rel.setIcon(line_icon("x", INK2))
+        rel.setAccessibleName("Release target")
         rel.setObjectName("round")
         rel.setFixedSize(44, 44)
         rel.clicked.connect(self.worker.release_target)
         self.track_btn = TrackButton()
         self.track_btn.toggled.connect(self.set_tracking)
         stop = nofocus(QPushButton())
+        stop.setIcon(line_icon("stop", RED, 14))
+        stop.setAccessibleName("Stop camera")
         stop.setObjectName("stop")
         stop.setFixedHeight(44)
         stop.clicked.connect(self.emergency_stop)
@@ -533,10 +580,10 @@ class MainWindow(UpdateMixin, QMainWindow):
         h.addWidget(stop)
 
         def relabel():
-            rel.setToolTip(f"Release: stop following this person so another can be picked ({self.binds.short('release')})")
+            rel.setToolTip(f"Release: stop following this person so another can be picked; tracking stays on. Works while someone is locked ({self.binds.short('release')})")
             self.track_btn.set_key(self.binds.short("track"))
             k = self.binds.short("stop")
-            stop.setText(f"■  Stop  {k}".rstrip())
+            stop.setText(f" Stop  {k}".rstrip())
             stop.setToolTip(f"Stops tracking and every camera move ({k})")
 
         self._on_binds(relabel)
@@ -551,12 +598,13 @@ class MainWindow(UpdateMixin, QMainWindow):
     def _status_tile(self):
         f, v = tile(12)
         row = QHBoxLayout()
-        row.setSpacing(8)
+        row.setSpacing(4)
         w1, self.stat_target = stat("Target")
-        w2, self.stat_speed = stat("Pan / tilt")
-        w3, self.stat_zoom = stat("Zoom speed")
-        for w in (w1, w2, w3):
-            row.addWidget(w, 1)
+        row.addWidget(w1, 1, Qt.AlignTop)
+        self.pan_slider = dial("Pan / tilt", 1, motion.PT_STEPS, self.pt_step, lambda x: self.set_speeds(step=round(x)), 1, lambda x: f"{round(x)}")
+        self.zoom_slider = dial("Zoom", 0.01, 1.0, self.zoom_speed, lambda x: self.set_speeds(zoom=x), 100, lambda x: f"{round(x * 100)}%", step=5)
+        row.addWidget(self.pan_slider)
+        row.addWidget(self.zoom_slider)
         v.addLayout(row)
         self.auto_pick = Switch("Auto-pick biggest head")
         self.auto_pick.setChecked(self.cfg["auto_pick"])
@@ -574,8 +622,10 @@ class MainWindow(UpdateMixin, QMainWindow):
             state = "Looking"
         else:
             state = "Lost" if data.get("lost") else "Locked"
+        self.track_btn.set_looking(state == "Looking")
         if state != self._target_shown:
             self._target_shown = state
+            self.release_btn.setEnabled(state in ("Locked", "Lost"))
             self.stat_target.setText(state)
             set_flag(self.stat_target, "live", state == "Locked")
             set_flag(self.stat_target, "warn", state in ("Lost", "Looking"))
@@ -669,6 +719,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.stage_check.setChecked(True)
         # the shot the stage was drawn on becomes the "go home" shot
         self.cam.store_preset(self.stage.home_preset)
+        self._take_picture(self.stage.home_preset)
         self._save()
         self._refresh_status()
         self.statusBar().showMessage(f"Stage saved, and this shot is stored as preset {self.stage.home_preset}")
@@ -740,15 +791,16 @@ class MainWindow(UpdateMixin, QMainWindow):
     # ---------------- presets
     def _preset_box(self):
         f, v = tile(10)
-        self._recalled = None  # preset tile lit lime since its last recall
+        self._recalled = None  # preset tile lit cream since its last recall
         self.bank_hint = label("", "hint")
         v.addLayout(section("Presets", self.bank_hint))
         grid = QGridLayout()
         grid.setSpacing(6)
         self.preset_btns = []
         for i in range(20):
-            b = nofocus(QPushButton(str(i + 1)))
+            b = nofocus(PresetButton(str(i + 1)))
             b.setObjectName("preset")
+            b.set_picture(thumbs.thumb_path(i + 1))
             # height is in STYLE (#preset): the setStyleSheet in _refresh_presets re-polishes the button and would reset
             # a setFixedHeight to the general QPushButton min-height, clipping the name line.
             # A long name must not widen the button: five wide buttons overflow the 440 px rail, which then squeezes
@@ -777,12 +829,18 @@ class MainWindow(UpdateMixin, QMainWindow):
         h = QVBoxLayout(self.pspeed_box)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(6)
-        self.pspeed_saved = nofocus(Switch("Recall at the camera's saved speed"))
-        self.pspeed_saved.setToolTip("Recall presets at the speed saved with them, or turn off to use the slider")
+        # as Canon's camera app: recall at the speed saved with the preset, at a set speed, or arriving in a set time
+        self.pmode = QComboBox()
+        self.pmode.setFocusPolicy(Qt.NoFocus)
+        for text, mode in (("Recall at the camera's saved speed", "saved"), ("Recall at this speed", "speed"), ("Recall in this many seconds", "time")):
+            self.pmode.addItem(text, mode)
+        self.pmode.setToolTip("How presets without their own speed are recalled. A preset's own speed (right-click it) always wins.")
         self.pspeed = slider(1, 100, 100, lambda _v: self._pspeed_changed(), scale=1, fmt=lambda x: f"{x:g}")
-        h.addWidget(self.pspeed_saved)
+        self.ptime = slider(2, 99, 5, lambda _v: self._pspeed_changed(), scale=1, fmt=lambda x: f"{x:g} s")
+        h.addWidget(self.pmode)
         h.addWidget(self.pspeed)
-        self.pspeed_saved.toggled.connect(lambda _on: self._pspeed_changed())
+        h.addWidget(self.ptime)
+        self.pmode.activated.connect(lambda _i: self._pspeed_changed())
         v.addWidget(self.pspeed_box)
         self._on_binds(self._refresh_presets)
         return f
@@ -797,32 +855,48 @@ class MainWindow(UpdateMixin, QMainWindow):
             return None
         return self.cfg["preset_speeds"].get(str(n)) or self.cfg["preset_speed_default"]
 
+    def preset_secs(self, n):
+        """Seconds preset n's recall should take ("Recall in this many seconds"), or None. Its own speed wins."""
+        if "preset_speed" not in self._caps() or self.cfg["preset_speeds"].get(str(n)):
+            return None
+        return self.cfg["preset_recall_secs"]
+
     def _pspeed_changed(self):
-        saved = self.pspeed_saved.isChecked()
-        self.pspeed.setEnabled(not saved)
-        self.cfg["preset_speed_default"] = None if saved else int(self.pspeed.slider.value())
+        mode = self.pmode.currentData()
+        self.pspeed.setVisible(mode == "speed")
+        self.ptime.setVisible(mode == "time")
+        self.cfg["preset_speed_default"] = int(self.pspeed.slider.value()) if mode == "speed" else None
+        self.cfg["preset_recall_secs"] = int(self.ptime.slider.value()) if mode == "time" else None
 
     def _refresh_presets(self):
         if not hasattr(self, "preset_btns"):
             return
         self.pspeed_box.setVisible("preset_speed" in self._caps())
         lo, hi = canon_http.num(self.canon_info, "p.ptzspeed.min", 1), canon_http.num(self.canon_info, "p.ptzspeed.max", 100)
-        d = self.cfg["preset_speed_default"]
+        tlo = max(1, round(canon_http.num(self.canon_info, "p.ptztime.min", 2000) / 1000))
+        thi = max(tlo, round(canon_http.num(self.canon_info, "p.ptztime.max", 99000) / 1000))
+        d, secs = self.cfg["preset_speed_default"], self.cfg["preset_recall_secs"]
+        mode = "time" if secs else "speed" if d else "saved"
         for w, f in ((self.pspeed.slider, lambda w: (w.setRange(int(lo), int(hi)), w.setValue(int(d) if d else int(hi)))),
-                     (self.pspeed_saved, lambda w: w.setChecked(not d))):
+                     (self.ptime.slider, lambda w: (w.setRange(tlo, thi), w.setValue(int(secs) if secs else 5))),
+                     (self.pmode, lambda w: w.setCurrentIndex(w.findData(mode)))):
             w.blockSignals(True)  # showing the saved value must not write it back
             f(w)
             w.blockSignals(False)
-        self.pspeed.setEnabled(bool(d))
+        self.pspeed.setVisible(mode == "speed")
+        self.ptime.setVisible(mode == "time")
         stage_n = self.stage.home_preset
         for i, b in enumerate(self.preset_btns):
             n = i + 1
             own = self.preset_name(n)
             name = own or ("Stage" if n == stage_n else "")  # the stage slot keeps its amber border either way
-            short = b.fontMetrics().elidedText(name, Qt.ElideRight, max(40, b.width() - 8))
-            b.setText(f"{n}\n{short}" if name else str(n))
+            short = b.fontMetrics().elidedText(name, Qt.ElideRight, max(40, b.width() - 16))  # 6 px padding a side + slack
+            b.set_label(f"{n}{' ' if getattr(self, '_rail_compact', False) else chr(10)}{short}" if name else str(n),
+                        AMBER if n == stage_n else None)
             # every slot is clickable; only the number keys follow the bank, so the other bank is not greyed out
-            b.setStyleSheet(f"QPushButton {{ border: 1px solid {AMBER}; color: {AMBER}; }}" if n == stage_n else "")
+            set_flag(b, "named", bool(name))
+            b.setStyleSheet(f"QPushButton {{ border: 1px solid {AMBER}; color: {AMBER}; }} QPushButton:disabled {{ border-color: {LINE}; color: {DIM}; }}"
+                           if n == stage_n else "")
             sp = self.cfg["preset_speeds"].get(str(n))
             tip = f"Preset {n}: click to recall, right-click to store over it, rename or set its speed"
             tip += "\nThis is the stage shot" if n == stage_n else ""
@@ -830,7 +904,7 @@ class MainWindow(UpdateMixin, QMainWindow):
             tip += f"\nRecall speed {sp}" if sp else ""
             b.setToolTip(tip)
         lo = self.bank * 10 + 1
-        self.bank_hint.setText(f"Keys → {lo}–{lo + 9}   ⇧ stores")
+        self.bank_hint.setText(f"Keys {lo}–{lo + 9} · Shift+key stores")
         self.bank_btn.setText(f"Bank {self.bank + 1}   {self.binds.short('bank')}".rstrip())
         self.bank_btn.setToolTip("Switch which presets the number keys use (1–10 or 11–20)")
 
@@ -844,6 +918,9 @@ class MainWindow(UpdateMixin, QMainWindow):
         menu = QMenu(self)
         menu.addAction("Store the current shot here", lambda: self.preset(n, store=True))
         menu.addAction("Rename…", lambda: self._rename_preset(n))
+        menu.addAction("Retake picture from the video", lambda: self._take_picture(n, say=True))
+        if thumbs.has_thumb(n):
+            menu.addAction("Clear picture", lambda: self._clear_picture(n))
         if str(n) in self.cfg["preset_names"]:
             menu.addAction("Clear name", lambda: self._set_preset_name(n, ""))
         if "preset_speed" in self._caps():
@@ -853,7 +930,8 @@ class MainWindow(UpdateMixin, QMainWindow):
         menu.exec(QCursor.pos())
 
     def _rename_preset(self, n):
-        text, ok = QInputDialog.getText(self, "Rename preset", f"Name for preset {n}", text=self.preset_name(n))
+        note = "\n\nThe camera gets this name the next time you store this preset here: its web API can only rename a preset by storing it again." if "preset_speed" in self._caps() else ""
+        text, ok = QInputDialog.getText(self, "Rename preset", f"Name for preset {n}{note}", text=self.preset_name(n))
         if ok:
             self._set_preset_name(n, text)
 
@@ -895,26 +973,57 @@ class MainWindow(UpdateMixin, QMainWindow):
             ) != QMessageBox.Yes:
                 self.store_btn.setChecked(False)
                 return
-            sp = self.cfg["preset_speeds"].get(str(n)) if "preset_speed" in self._caps() else None  # the default is for recall only
-            self.cam.store_preset(n, speed=sp) if sp else self.cam.store_preset(n)
+            if "preset_speed" in self._caps():  # Canon API: the camera keeps a name and speed with each preset
+                # the camera can only take a new name by storing the preset again, so a name given here goes out now
+                sp = self.cfg["preset_speeds"].get(str(n))  # the default speed is for recall only
+                self.cam.store_preset(n, name=self.preset_name(n) or None, **({"speed": sp} if sp else {}))
+            else:
+                self.cam.store_preset(n)
             self.statusBar().showMessage(f"Stored preset {n}")
+            self._take_picture(n)
             self.store_btn.setChecked(False)
         else:
             self.set_tracking(False)
             self._manual_reset()
-            sp = self.preset_speed(n)
+            sp, secs = self.preset_speed(n), self.preset_secs(n)
             if slow and "preset_speed" in self._caps():  # director move on air: Canon arrives in the set time
                 self.cam.recall_preset(n, secs=(self.director and self.director.glide_secs) or self.cfg["director"]["glide_secs"])
             elif slow:  # shortcut: other backends have no timed move, so just a slow speed
                 self.cam.recall_preset(n, speed=0.1)
+            elif secs:
+                self.cam.recall_preset(n, secs=secs)
             else:
                 self.cam.recall_preset(n, speed=sp) if sp else self.cam.recall_preset(n)
             name = self.preset_name(n)
             self.statusBar().showMessage(f"Recalled preset {n}" + (f" ({name})" if name else ""))
             self._light_preset(n)
+            if not thumbs.has_thumb(n):  # no picture yet: take one once the camera has arrived
+                QTimer.singleShot(4000, lambda: self._picture_after_recall(n))
+
+    def _take_picture(self, n, say=False):
+        """Saves the video as preset n's picture."""
+        path = thumbs.save_thumb(getattr(self, "_last_frame", None), n)
+        if path:
+            self.preset_btns[n - 1].set_picture(path)
+        if say:
+            self.statusBar().showMessage(f"New picture for preset {n}" if path else "No video to take a picture from")
+
+    def _clear_picture(self, n):
+        thumbs.delete_thumb(n)
+        self.preset_btns[n - 1].set_picture(None)
+
+    def _picture_after_recall(self, n):
+        """Fills a missing picture after a recall, only if the camera is still on that preset and has stopped."""
+        if self._recalled != n or thumbs.has_thumb(n):
+            return
+        poller = getattr(self, "poller", None)
+        if poller is not None and hasattr(poller, "settled") and not poller.settled():
+            QTimer.singleShot(1500, lambda: self._picture_after_recall(n))
+            return
+        self._take_picture(n)
 
     def _light_preset(self, n):
-        """Fills the recalled preset's tile lime until another is recalled or the camera moves by hand."""
+        """Fills the recalled preset's tile cream until another is recalled or the camera moves by hand."""
         if self._recalled == n:
             return
         for i, b in enumerate(self.preset_btns):
@@ -931,18 +1040,19 @@ class MainWindow(UpdateMixin, QMainWindow):
         pad = QGridLayout()
         pad.setSpacing(4)
         dirs = {
-            (0, 0): ("↖", -1, 1), (0, 1): ("↑", 0, 1), (0, 2): ("↗", 1, 1),
-            (1, 0): ("←", -1, 0), (1, 2): ("→", 1, 0),
-            (2, 0): ("↙", -1, -1), (2, 1): ("↓", 0, -1), (2, 2): ("↘", 1, -1),
+            (0, 0): ("up-left", -1, 1), (0, 1): ("up", 0, 1), (0, 2): ("up-right", 1, 1),
+            (1, 0): ("left", -1, 0), (1, 2): ("right", 1, 0),
+            (2, 0): ("down-left", -1, -1), (2, 1): ("down", 0, -1), (2, 2): ("down-right", 1, -1),
         }  # fmt: skip
-        for (r, c), (txt, px, ty) in dirs.items():
+        for (r, c), (arrow, px, ty) in dirs.items():
             key = f"btn{r}{c}"
-            pad.addWidget(
-                hold_button(txt, lambda k=key, px=px, ty=ty: self.manual_press(k, px, ty), lambda k=key: self.manual_release(k)),
-                r,
-                c,
-            )
-        home = nofocus(QPushButton("H"))
+            b = hold_button("", lambda k=key, px=px, ty=ty: self.manual_press(k, px, ty), lambda k=key: self.manual_release(k))
+            b.setIcon(line_icon(arrow))
+            b.setAccessibleName("Move " + arrow.replace("-", " and "))
+            pad.addWidget(b, r, c)
+        home = nofocus(QPushButton())
+        home.setIcon(line_icon("home"))
+        home.setAccessibleName("Camera home")
         home.setFixedSize(40, 40)
         home.setObjectName("round")
         home.clicked.connect(self.camera_home)
@@ -971,25 +1081,6 @@ class MainWindow(UpdateMixin, QMainWindow):
         top.addLayout(side, 1)
         v.addLayout(top)
 
-        speeds = QGridLayout()
-        speeds.setHorizontalSpacing(8)
-        speeds.setVerticalSpacing(2)
-        self.pan_slider = slider(1, motion.PT_STEPS, self.pt_step, lambda x: self.set_speeds(step=round(x)), 1, lambda x: str(round(x)), leds=True)
-        self.zoom_slider = slider(0.01, 1.0, self.zoom_speed, lambda x: self.set_speeds(zoom=x), 100, lambda x: f"{round(x * 100)} %", leds=True)
-        self.pan_slider.setToolTip("How fast the arrows and the pad pan and tilt: 1-16, as in Canon's camera app")
-        self.zoom_slider.setToolTip("How fast the zoom buttons and keys zoom: 1-100 %, as in Canon's camera app")
-        for r, (text, row) in enumerate((("Pan / tilt", self.pan_slider), ("Zoom", self.zoom_slider))):
-            speeds.addWidget(label(text, "muted"), r, 0)
-            speeds.addWidget(row, r, 1)
-        speeds.setColumnStretch(1, 1)
-        v.addLayout(speeds)
-        self.speed_hint = label("", "hint", wrap=True)
-        v.addWidget(self.speed_hint)
-        self.drive_check = nofocus(Switch("Move the camera from the video"))
-        self.drive_check.setChecked(self.cfg["video_drive"])
-        self.drive_check.setToolTip("Drag on the video to pan and tilt (longer drag = faster). Click a spot to turn the camera there.\nOff: a click picks the head to follow.")
-        self.drive_check.toggled.connect(self.set_video_drive)
-        v.addWidget(self.drive_check)
 
         k = self.binds.short
         al = self.binds.all_text
@@ -1007,7 +1098,8 @@ class MainWindow(UpdateMixin, QMainWindow):
             far.setToolTip(f"Focus farther ({al('focus_far')})")
             once.setText(f"Once  {k('focus_once')}".rstrip())
             once.setToolTip(f"Focus once on the current shot, then hold it ({al('focus_once')})")
-            self.speed_hint.setText(f"Pan / tilt {k('pan_slower')} slower · {k('pan_faster')} faster    Zoom {k('zoom_slower')} slower · {k('zoom_faster')} faster")
+            self.pan_slider.setToolTip(f"How fast the arrows and the pad pan and tilt: 1-16, as in Canon's camera app. {k('pan_slower')} slower · {k('pan_faster')} faster")
+            self.zoom_slider.setToolTip(f"How fast the zoom buttons and keys zoom: 1-100 %, as in Canon's camera app. {k('zoom_slower')} slower · {k('zoom_faster')} faster")
 
         self._on_binds(relabel)
         return f
@@ -1036,11 +1128,9 @@ class MainWindow(UpdateMixin, QMainWindow):
             self.pt_step = self.cfg["pt_step"] = motion.clean_step(int(step))
             self.pan_speed = motion.pt_speed(self.pt_step)
             self.pan_slider.set(self.pt_step)
-            self.stat_speed.setText(f"{self.pt_step}/{motion.PT_STEPS}")
         if zoom is not None:
             self.zoom_speed = self.cfg["zoom_speed"] = motion.clean_speed(zoom)
             self.zoom_slider.set(self.zoom_speed)
-            self.stat_zoom.setText(f"{round(self.zoom_speed * 100)}%")
         if self.zoom_held:
             self.cam.zoom(self.zoom_held * self.zoom_speed)
         if self.held or self.ramp.active:
@@ -1048,14 +1138,14 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.remote.push_state()
 
     def step_speed(self, direction, toast=True):
-        """Slower / Faster: one pan/tilt step down or up (no wraparound)."""
-        self.set_speeds(step=self.pt_step + direction)
+        """Slower / Faster: pan/tilt down or up by the set increment (Settings → Shortcuts; no wraparound)."""
+        self.set_speeds(step=self.pt_step + direction * motion.clean_inc(self.cfg["pt_step_inc"], 1, 8))
         if toast:
             self.view.toast(f"Pan / tilt speed {self.pt_step}")
 
     def step_zoom_speed(self, direction, toast=True):
-        """Zoom slower / faster: 10 % down or up (1-100 %)."""
-        self.set_speeds(zoom=self.zoom_speed + 0.1 * direction)
+        """Zoom slower / faster: down or up by the set increment (1-100 %), snapped to its marks."""
+        self.set_speeds(zoom=motion.zoom_step(self.zoom_speed, direction, motion.clean_inc(self.cfg["zoom_step_inc"], 5, 25)))
         if toast:
             self.view.toast(f"Zoom speed {round(self.zoom_speed * 100)} %")
 
@@ -1124,7 +1214,6 @@ class MainWindow(UpdateMixin, QMainWindow):
 
     def set_video_drive(self, on):
         self.view.drive = self.cfg["video_drive"] = bool(on)
-        self.drive_check.setChecked(bool(on))
         self.drive_btn.setChecked(bool(on))
         self.drive_btn.setText("Camera control: On" if on else "Camera control: Off")
         self._save()
@@ -1153,10 +1242,26 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.set_tracking(False)
         self.held.clear()
         self.zoom_held = 0
+        self._key_zoom = self._key_focus = False
         self._manual_reset()  # no ramp: the stop below is immediate
         self.worker.manual_active = False
         self.cam.stop()
         self.statusBar().showMessage("Camera stopped")
+
+    def _release_keys(self):
+        """Lets go of every move a keyboard key is holding (pan/tilt, zoom, focus). Called when the window loses
+        focus, because the key's release then never reaches us and the camera would keep moving."""
+        held = [k for k in self.held if k.startswith("key")]
+        for k in held:
+            self.held.pop(k, None)
+        if held:
+            self._start_manual()  # the next ramp tick sends the stop (release has no ease-out)
+        if self._key_zoom:
+            self._key_zoom = False
+            self.zoom_release()
+        if self._key_focus:
+            self._key_focus = False
+            self.cam.focus(0)
 
     # ---------------- settings sheet
     def _settings_dialog(self):
@@ -1171,34 +1276,31 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.tabs.addTab(self._tracking_tab(), "Tracking")
         self.tabs.addTab(self._stage_tab(), "Stage")
         self.tabs.addTab(self._shortcuts_tab(), "Shortcuts")
-        self.tabs.addTab(self._picture_tab(), "Picture")
         self.tabs.addTab(self.remote.tab(), "Remote")
+        self.tabs.addTab(self.obs.tab(), "OBS")
         self.tabs.addTab(self._about_tab(), "About")
         v.addWidget(self.tabs, 1)
         done = QPushButton("Done")
         done.setObjectName("primary")
         done.setFixedWidth(120)
-        done.clicked.connect(dlg.accept)
-        dlg.accepted.connect(self._save)
-        self.save_btn = QPushButton("Save")
-        self.save_btn.setFixedWidth(120)
-        self.save_btn.setToolTip("Save now and keep Settings open")
-        self.save_btn.clicked.connect(self._save_clicked)
+        done.setToolTip("Saves and closes. Closing Settings any other way saves too")
+        done.clicked.connect(lambda: self._save_settings() and dlg.accept())
+        dlg.rejected.connect(self._save_settings)  # Esc or the window's close button
         row = QHBoxLayout()
         row.addStretch(1)
-        row.addWidget(self.save_btn)
         row.addWidget(done)
         v.addLayout(row)
         return dlg
 
-    def _save_clicked(self):
+    def _save_settings(self):
+        """Writes the settings file; on failure says why and keeps Settings open. Returns True when saved."""
         try:
             self._save()
         except OSError as e:
-            QMessageBox.warning(self.settings_dialog, "Could not save", str(e))
-            return
-        self.save_btn.setText("Saved ✓")
-        QTimer.singleShot(1500, lambda: self.save_btn.setText("Save"))
+            QMessageBox.warning(self.settings_dialog, "Could not save", f"{e}\n\nYour changes are still here; try Done again.")
+            self.settings_dialog.show()
+            return False
+        return True
 
     def open_settings(self, tab=None):
         if tab is not None:
@@ -1385,6 +1487,17 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.zoom_scale_check = Switch("Slow down pan/tilt when zoomed in")
         self.zoom_scale_check.setChecked(self.cfg["zoom_scaled_speed"])
         self.zoom_scale_check.toggled.connect(lambda on: self.cfg.__setitem__("zoom_scaled_speed", on))
+        self.pt_inc_spin = QSpinBox()
+        self.pt_inc_spin.setRange(1, 8)
+        self.pt_inc_spin.setValue(motion.clean_inc(self.cfg["pt_step_inc"], 1, 8))
+        self.pt_inc_spin.valueChanged.connect(lambda n: self.cfg.__setitem__("pt_step_inc", n))
+        v.addWidget(setting("Pan / tilt speed keys step by", "How many of the 16 speed steps Pan / tilt slower and faster move at a time.", self.pt_inc_spin))
+        self.zoom_inc_spin = QSpinBox()
+        self.zoom_inc_spin.setRange(1, 25)
+        self.zoom_inc_spin.setSuffix(" %")
+        self.zoom_inc_spin.setValue(motion.clean_inc(self.cfg["zoom_step_inc"], 5, 25))
+        self.zoom_inc_spin.valueChanged.connect(lambda n: self.cfg.__setitem__("zoom_step_inc", n))
+        v.addWidget(setting("Zoom speed keys step by", "How far Zoom slower and faster move the zoom speed at a time. The speed snaps to multiples of it.", self.zoom_inc_spin))
         v.addWidget(setting("Zoom-aware speed", "Keeps the picture moving at about the same rate at full zoom. Over the Canon API the camera does this itself (Canon's zoom-linked speed); otherwise it needs the Camera IP so the app can read the zoom.", self.zoom_scale_check))
         v.addStretch(1)
         self._refresh_key_rows()
@@ -1478,218 +1591,12 @@ class MainWindow(UpdateMixin, QMainWindow):
             self._layout_refresh()
             self._save()
 
-    # ---------------- picture tab
-    def _picture_tab(self):
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setContentsMargins(4, 16, 4, 4)
-        v.setSpacing(10)
-        self.pic_note = label("", "hint", wrap=True)
-        v.addWidget(self.pic_note)
-        self.pic_rows = {}
-        self.pic_modes = {}
-
-        def seg_row(title, field, options):
-            row = QHBoxLayout()
-            row.setSpacing(4)
-            lbl = label(title, "section")
-            lbl.setFixedWidth(100)
-            row.addWidget(lbl)
-            btns = {}
-            for mode, text in options:
-                b = nofocus(QPushButton(text))
-                b.setObjectName("seg")
-                b.setCheckable(True)
-                b.setMinimumWidth(56)
-                b.clicked.connect(lambda _=False, m=mode: self._pic_mode(field, m))
-                row.addWidget(b)
-                btns[mode] = b
-            row.addStretch(1)
-            self.pic_modes[field] = btns
-            return row
-
-        def pic_slider(field, title, fmt=None):
-            r = slider(0, 1, self.pic[field], lambda x, f=field: self._pic_changed(f, x), 100.0, fmt)
-            self.pic_rows[field] = r
-            line = QHBoxLayout()
-            lbl = label(title)
-            lbl.setFixedWidth(100)
-            line.addSpacing(16)
-            line.addWidget(lbl)
-            line.addWidget(r, 1)
-            r.title = lbl
-            return line
-
-        v.addLayout(seg_row("Exposure", "exposure", [("auto", "Auto"), ("manual", "Manual")]))
-        v.addLayout(pic_slider("brightness", "Brightness", picture.brightness_text))
-        v.addLayout(pic_slider("iris", "Iris", picture.iris_text))
-        v.addLayout(pic_slider("gain", "Gain", picture.gain_text))
-        v.addLayout(pic_slider("shutter", "Shutter", picture.shutter_text))
-        v.addSpacing(6)
-        v.addLayout(seg_row("White balance", "wb", [("auto", "Auto"), ("indoor", "Indoor"), ("outdoor", "Outdoor"), ("once", "Once"), ("manual", "Manual")]))
-        v.addLayout(pic_slider("red", "Red", picture.percent_text))
-        v.addLayout(pic_slider("blue", "Blue", picture.percent_text))
-        v.addSpacing(6)
-        self.profile_box = QWidget()
-        pb = QVBoxLayout(self.profile_box)
-        pb.setContentsMargins(0, 0, 0, 0)
-        pb.setSpacing(10)
-        for field in ("contrast", "sharpness", "saturation"):
-            pb.addLayout(pic_slider(field, field.capitalize(), picture.percent_text))
-        v.addWidget(self.profile_box)
-        self.profile_note = label("", "hint", wrap=True)
-        v.addWidget(self.profile_note)
-
-        v.addSpacing(6)
-        looks = QHBoxLayout()
-        looks.addWidget(label("Looks", "section"))
-        self.looks_combo = QComboBox()
-        self.looks_combo.setMinimumWidth(180)
-        self.looks_combo.activated.connect(self._look_chosen)
-        save = QPushButton("Save look…")
-        save.clicked.connect(self._look_save)
-        delete = QPushButton("Delete")
-        delete.clicked.connect(self._look_delete)
-        looks.addWidget(self.looks_combo, 1)
-        looks.addWidget(save)
-        looks.addWidget(delete)
-        v.addLayout(looks)
-        self.pic_reset = QPushButton("Reset camera to auto")
-        self.pic_reset.clicked.connect(self._pic_reset)
-        v.addWidget(self.pic_reset, 0, Qt.AlignLeft)
-        v.addWidget(label("For NDI PTZ and VISCA. Values start from what PTZ Tracker last sent this camera, since they can't read the picture back. With the Camera IP set, the Picture panel on the main window reads and changes the camera's own values.", "hint", wrap=True))
-        v.addStretch(1)
-        self._look_refresh()
-        self._picture_refresh()
-        scroll = QScrollArea()
-        scroll.setWidget(w)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        return scroll
-
     def _caps(self):
         return getattr(self.cam, "caps", frozenset())
 
-    def _pic_key_name(self, ip=None):
-        ip = self.ip_edit.text().strip() if ip is None else ip
-        return ip or (self.source.name if self.source else "") or "default"
-
     def _picture_connected(self, ip):
-        """New connection: load this camera's saved picture values and start the Canon HTTP probe."""
-        self.pic_key = self._pic_key_name(ip)
-        self.pic = picture.clean(self.cfg["picture"].get(self.pic_key))
+        """New connection: the main window's Picture panel reads and changes the camera over the Canon API."""
         self.pic_panel.set_api(self.canon_api)
-        self._picture_refresh()
-
-    def _picture_refresh(self):
-        """Puts the stored values into the controls and greys out what this camera/backend can't do."""
-        if not hasattr(self, "pic_rows"):
-            return
-        caps = self._caps()
-        p = self.pic
-        for field, row in self.pic_rows.items():
-            row.set(p[field])
-        for field, btns in self.pic_modes.items():
-            for mode, b in btns.items():
-                b.setChecked(p[field] == mode)
-        have_exp, have_wb = "exposure" in caps, "wb" in caps
-        manual_exp, manual_wb = p["exposure"] == "manual", p["wb"] == "manual"
-        for f, on in (("brightness", have_exp and not manual_exp), ("iris", have_exp and manual_exp), ("gain", have_exp and manual_exp),
-                      ("shutter", have_exp and manual_exp), ("red", have_wb and manual_wb), ("blue", have_wb and manual_wb)):  # fmt: skip
-            self.pic_rows[f].setEnabled(on)
-            self.pic_rows[f].title.setEnabled(on)
-        for b in self.pic_modes["exposure"].values():
-            b.setEnabled(have_exp)
-        for b in self.pic_modes["wb"].values():
-            b.setEnabled(have_wb)
-        self.pic_reset.setEnabled(have_exp or have_wb)
-        avail = {w: w == "sharpness" and "aperture" in caps for w in picture.HTTP_WORDS}
-        for w in picture.HTTP_WORDS:
-            self.pic_rows[w].title.setVisible(avail[w])
-            self.pic_rows[w].setVisible(avail[w])
-        self.profile_box.setVisible(any(avail.values()))
-        if not caps:
-            self.pic_note.setText("Connect to the camera to change its picture.")
-            self.profile_note.setText("")
-        else:
-            self.pic_note.setText(f"Changes are sent live over {self.cam.name}. Watch the program feed while you drag.")
-            if not all(avail.values()):
-                missing = [w.capitalize() for w in picture.HTTP_WORDS if not avail[w]]
-                where = "over NDI" if self.cam.name == "NDI PTZ" else f"over {self.cam.name}"
-                self.profile_note.setText(f"{', '.join(missing)}: not available {where}. With the Camera IP set, the Picture panel on the main window has every setting the camera offers.")
-            else:
-                self.profile_note.setText("")
-
-    def _pic_changed(self, field, value):
-        self.pic[field] = value
-        self.pic_dirty.add(field)
-        self._pic_store()
-        if not self.pic_timer.isActive():
-            self.pic_timer.start()
-
-    def _pic_store(self):
-        if self.pic_key:
-            self.cfg["picture"][self.pic_key] = dict(self.pic)
-
-    def _pic_flush(self):
-        """Sends what changed since the last flush: the newest value of each, at most every 100 ms."""
-        dirty, self.pic_dirty = self.pic_dirty, set()
-        caps = self._caps()
-        groups = {picture.FIELD_GROUP[f] for f in dirty if f in picture.FIELD_GROUP}
-        for g in groups:
-            if picture.GROUPS[g][0] in caps:
-                picture.send_group(self.cam, g, self.pic)
-
-    def _pic_mode(self, field, mode):
-        self.pic[field] = mode
-        self._pic_store()
-        if field == "exposure":
-            self.cam.exposure_mode(mode)
-            picture.send_group(self.cam, "exposure_fine" if mode == "manual" else "exposure_level", self.pic)
-        else:
-            self.cam.white_balance_mode(mode)
-            if mode == "manual":
-                picture.send_group(self.cam, "wb_rgb", self.pic)
-        self._picture_refresh()
-
-    def _pic_reset(self):
-        self.pic = picture.reset_to_auto(self.pic)
-        self._pic_store()
-        self.cam.exposure_mode("auto")
-        self.cam.white_balance_mode("auto")
-        self._picture_refresh()
-        self.statusBar().showMessage("Camera exposure and white balance set to auto")
-
-    def _look_refresh(self, select=""):
-        self.looks_combo.clear()
-        self.looks_combo.addItem("Choose a look…")
-        self.looks_combo.addItems(sorted(self.cfg["looks"]))
-        if select:
-            self.looks_combo.setCurrentText(select)
-
-    def _look_chosen(self, index):
-        name = self.looks_combo.itemText(index)
-        if index <= 0 or name not in self.cfg["looks"]:
-            return
-        self.pic = picture.clean(self.cfg["looks"][name])
-        self._pic_store()
-        picture.send_all(self.cam, self.pic)
-        self._picture_refresh()
-        self.statusBar().showMessage(f"Picture look: {name}")
-
-    def _look_save(self):
-        name, ok = QInputDialog.getText(self.settings_dialog, "Save look", "Name for this look (e.g. Sunday morning)")
-        name = name.strip()[:40]
-        if ok and name:
-            self.cfg["looks"][name] = dict(self.pic)
-            self._look_refresh(name)
-            self._save()
-
-    def _look_delete(self):
-        name = self.looks_combo.currentText()
-        if self.looks_combo.currentIndex() > 0 and self.cfg["looks"].pop(name, None) is not None:
-            self._look_refresh()
-            self._save()
 
     # ---------------- keyboard
     def _press_actions(self):
@@ -1706,17 +1613,68 @@ class MainWindow(UpdateMixin, QMainWindow):
             "zoom_faster": lambda: self.step_zoom_speed(1),
             "bank": self.toggle_bank,
             "director_toggle": self.director_btn.toggle,
+            "chapter_mark": lambda: self.chapters.mark_now(),
+            "sermon_mark": lambda: self.chapters.mark_now("Sermon"),
+            "gain_down": lambda: self._pic_step("me.gain", -1),
+            "gain_up": lambda: self._pic_step("me.gain", 1),
+            "metering_next": lambda: self._pic_step("me.photometry", 1),
+            "kelvin_down": lambda: self._pic_step("wb.kelvin", -1),
+            "kelvin_up": lambda: self._pic_step("wb.kelvin", 1),
         }
 
+    def _pic_step(self, key, direction):
+        """Picture shortcut keys: step a control of the rail's Picture panel (Canon API only) and say what it is now."""
+        text = self.pic_panel.step(key, direction)
+        self.view.toast(text or f"{PIC_CONTROLS[key][0]}: not offered by this camera connection")
+
+    def _fit_rail(self):
+        """A short window (e.g. 125 % scaling on a 1080p screen) gets one-line presets, smaller dials and tighter gaps, so the
+        rail still fits without scrolling; a tall one gets the roomy sizes back."""
+        if not self._rail_compact:
+            self._rail_full = self.rail.sizeHint().height()
+        compact = self._rail_vp.height() < self._rail_full
+        if compact == self._rail_compact:
+            return
+        self._rail_compact = compact
+        # compact presets are one line ("1 Pulpit") and shorter; _refresh_presets writes the labels to match
+        self.rail.setStyleSheet("QPushButton#preset { min-height: 28px; max-height: 28px; }" if compact else "")
+        self._refresh_presets()
+        for d in (self.pan_slider, self.zoom_slider):
+            d.setFixedSize(*((76, 76) if compact else (92, 92)))
+        self._rail_v.setSpacing(6 if compact else 10)
+        self._rail_v.setContentsMargins(4, 8 if compact else 16, 16, 8 if compact else 16)
+
     def eventFilter(self, obj, e):
-        if e.type() == QEvent.Wheel and isinstance(obj, (QAbstractSlider, QComboBox, QAbstractSpinBox)) and not isinstance(obj, QScrollBar):
+        if e.type() == QEvent.MouseButtonPress and isinstance(obj, QWidget) and obj.window() is self:
+            self._pc_input()  # someone at the PC: the PC drives again
+        if obj is self and e.type() == QEvent.WindowDeactivate:
+            self._release_keys()  # Alt-Tab, a dialog, Settings: the key-ups won't reach us
+        if obj is self._rail_vp and e.type() == QEvent.Resize:
+            QTimer.singleShot(0, self._fit_rail)  # restyling inside a resize (e.g. mid-paint during grab()) crashes Qt
+        if e.type() == QEvent.Wheel and isinstance(obj, (QAbstractSlider, QComboBox, QAbstractSpinBox)) and not isinstance(obj, (QScrollBar, Dial)):
             # scrolling a panel must never change a value; hand the wheel to the scroll area around it so it still scrolls
+            # (speed dials are left out on purpose: the wheel is how you turn them)
             area = obj.parentWidget()
             while area is not None and not isinstance(area, QAbstractScrollArea):
                 area = area.parentWidget()
             if area is not None:
                 QApplication.sendEvent(area.viewport(), e)
             return True
+        if e.type() == QEvent.KeyRelease and not e.isAutoRepeat():
+            # a key-up for something a key is holding is never dropped, even if focus moved into a text field meanwhile
+            if f"key{e.key()}" in self.held:
+                self.manual_release(f"key{e.key()}")
+                return False
+            if self._key_zoom or self._key_focus:
+                act, _ = self.binds.resolve(e.key(), False)
+                if self._key_zoom and act in ("zoom_in", "zoom_out"):
+                    self._key_zoom = False
+                    self.zoom_release()
+                    return False
+                if self._key_focus and act in ("focus_near", "focus_far"):
+                    self._key_focus = False
+                    self.cam.focus(0)
+                    return False
         if e.type() not in (QEvent.KeyPress, QEvent.KeyRelease) or not self.isActiveWindow():
             return False
         if isinstance(QApplication.focusWidget(), (QLineEdit, QSpinBox, QComboBox)):
@@ -1731,14 +1689,21 @@ class MainWindow(UpdateMixin, QMainWindow):
         action, store = self.binds.resolve(k, bool(e.modifiers() & Qt.ShiftModifier))
         if action is None:
             return False
+        if press:
+            self._pc_input()
         if action in keys.HELD_DIRS:
             if press:
                 self.manual_press(f"key{k}", *keys.HELD_DIRS[action])
             else:
                 self.manual_release(f"key{k}")
         elif action in ("zoom_in", "zoom_out"):
-            self.zoom_press(1 if action == "zoom_in" else -1) if press else self.zoom_release()
+            self._key_zoom = press
+            if press:
+                self.zoom_press(1 if action == "zoom_in" else -1)
+            else:
+                self.zoom_release()
         elif action in ("focus_near", "focus_far"):
+            self._key_focus = press
             self.cam.focus((-0.5 if action == "focus_near" else 0.5) if press else 0)
         elif not press:
             return False
@@ -1751,11 +1716,87 @@ class MainWindow(UpdateMixin, QMainWindow):
         return True
 
     # ---------------- auto director
-    def open_monitor(self):
+    def _monitor(self):
         if self.monitor is None or not self.monitor.isVisible():
-            self.monitor = MonitorWindow(self.cfg)
-        self.monitor.show()
-        self.monitor.raise_()
+            self.monitor = MonitorWindow(self.cfg, self.finder)
+        return self.monitor
+
+    def open_monitor(self):
+        """Program monitor in its own window; a docked one moves out, keeping its feed."""
+        self.dock_btn.blockSignals(True)
+        self.dock_btn.setChecked(False)
+        self.dock_btn.blockSignals(False)
+        self.cfg["monitor_docked"] = False
+        m = self._monitor()
+        if not m.isWindow():
+            m.setParent(None)
+            m.setWindowFlags(Qt.Window)
+            m.layout().setContentsMargins(11, 11, 11, 11)
+            m.resize(480, 300)
+        m.show()
+        m.raise_()
+
+    def set_monitor_docked(self, on):
+        self.cfg["monitor_docked"] = on
+        if on:
+            m = self._monitor()
+            m.setWindowFlags(Qt.Widget)
+            m.layout().setContentsMargins(16, 16, 0, 8)  # lines up with the PTZ view
+            self.splitter.insertWidget(0, m)
+            m.show()
+            total = sum(self.splitter.sizes()) or 1000
+            self.splitter.setSizes([total * 2 // 5, total - total * 2 // 5])
+        elif self.monitor is not None and not self.monitor.isWindow():
+            self.monitor.close()
+            self.monitor.setParent(None)
+            self.monitor = None
+
+    def _pc_input(self):
+        r = getattr(self, "remote", None)
+        if r is not None and r.lease.holder != "pc":
+            r.take_back()
+
+    def open_preflight(self):
+        from .preflight_ui import PreflightDialog
+
+        dlg = PreflightDialog(self)
+        dlg.run()
+        dlg.exec()
+
+    def _preflight_snapshot(self):
+        """Plain data for preflight.run_checks, read here on the GUI thread."""
+        poller = getattr(self, "poller", None)
+        at = getattr(self, "_frame_at", None)
+        srv = self.remote.server if hasattr(self, "remote") else None
+        rcfg = self.cfg.get("remote", {})
+        return {
+            "connected": self.source is not None,
+            "source_name": getattr(self.source, "name", ""),
+            "fps": getattr(self, "_fps", 0.0) if at else 0.0,
+            "frame_age": (time.monotonic() - at) if at else None,
+            "camera_ip": self.ip_edit.text().strip(),
+            "position_fresh": bool(poller is not None and self.source is not None and poller.latest(2.0) is not None),
+            "detector": getattr(self.detector, "provider", ""),
+            "gpu_expected": platform_paths.IS_WIN or platform_paths.IS_MAC,
+            "stage_saved": bool(self.stage.bounds and self.stage.home),
+            "stage_enabled": bool(self.stage.enabled),
+            "stage_preset": self.stage.home_preset,
+            "propresenter": self.cfg["director"].get("propresenter", ""),
+            "gostream_ip": self.cfg.get("gostream_ip", ""),
+            "director_used": bool(self.cfg["director"].get("propresenter")) or self.director is not None,
+            "obs": self.obs.status_dict(),
+            "remote_enabled": bool(rcfg.get("enabled")),
+            "remote_running": bool(srv and srv.running),
+            "remote_url": "",
+        }
+
+    @staticmethod
+    def _pp_version(addr):
+        """ProPresenter's name and version, or None (runs on the preflight thread)."""
+        info = director.ProPresenter(addr).get("/version", timeout=2)
+        if not isinstance(info, dict):
+            return None
+        return info.get("host_description") or info.get("name") or "ProPresenter"
 
     def open_planner(self):
         if self.planner is None:
@@ -1765,6 +1806,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.planner.activateWindow()
 
     def set_director(self, on):
+        self._director_gain(None)
         self._director_stop()
         key = self.binds.short("director_toggle")
         if on:
@@ -1791,9 +1833,9 @@ class MainWindow(UpdateMixin, QMainWindow):
 
     def _director_stop(self):
         self.dir_timer.stop()
+        self.zoom_out_end.stop()
         self.director = None
-        self.view.tally = None
-        self.view.update()
+        self._update_tally()
         if self.dir_watch:
             self.dir_watch.stop()
             self.dir_watch = None
@@ -1821,8 +1863,24 @@ class MainWindow(UpdateMixin, QMainWindow):
             return
         # uuid here is the plan key (with arrangement)
         shot = director.slide_cue(self.director, self.cfg["director_plans"], uuid, parts, index, prev, time.monotonic())
+        self._director_gain(director.slide_gain(self.cfg["director_plans"], uuid, parts, index))
         if shot is not None:
             self.statusBar().showMessage(f"Director: {name}, slide {index + 1} → {director.shot_name(shot, self.preset_name)}")
+
+    def _director_gain(self, db):
+        """Planner gain for this slide in dB (Canon API), or None: put back the gain the camera had before."""
+        if self.canon_api is None:
+            self.gain_boost = None
+            return
+        if db == self.gain_boost:
+            return
+        if self.gain_boost is None:
+            self.gain_before = self.poller.value("c.1.me.gain")
+        self.gain_boost = db
+        if db is not None:
+            self.canon_api.set("me.gain", int(db * 10))  # the camera counts gain in 0.1 dB
+        elif self.gain_before is not None:
+            self.canon_api.set("me.gain", self.gain_before)
 
     def _audio_start(self, name):
         dev = next((x for x in QMediaDevices.audioInputs() if x.description() == name), QMediaDevices.defaultAudioInput())
@@ -1872,9 +1930,20 @@ class MainWindow(UpdateMixin, QMainWindow):
         for act, n in d.tick(now, settled):
             if act == "cut":
                 gostream.cut_to(self.cfg["gostream_ip"], n)
+            elif act == "zoomout":
+                self.cam.zoom(-director.ZOOM_OUT_SPEED)
+                self.zoom_out_end.start(int(n * 1000))
             else:
+                self.zoom_out_end.stop()
                 self.preset(n, store=False, slow=act == "glide")
-        t = director.tally(d)
+                if self.gain_boost is not None and self.canon_api:  # the preset brings its stored exposure back
+                    self.canon_api.set("me.gain", int(self.gain_boost * 10))
+        self._update_tally()
+
+    def _update_tally(self):
+        """The tally ring: OBS's program when the OBS link knows it, else the auto director's guess."""
+        on = self.obs.on_program if hasattr(self, "obs") else None
+        t = ("live" if on else None) if on is not None else director.tally(self.director)
         if t != self.view.tally:
             self.view.tally = t
             self.view.update()
@@ -1907,6 +1976,10 @@ class MainWindow(UpdateMixin, QMainWindow):
         if self.monitor:
             self.monitor.close()
         self.remote.shutdown()
+        self.obs.shutdown()
+        self.chapters.shutdown()
+        if self.chapters.window:
+            self.chapters.window.close()
         self._save()
         self.disconnect_camera()
         self.worker.stop()
@@ -1970,6 +2043,10 @@ def main():
             pass
     app = QApplication(sys.argv)
     app.setApplicationName("PTZ Tracker")
+    app.setDesktopFileName("ptz-tracker")  # Wayland/KDE: matches the menu entry, so the window gets its icon
+    from . import linux_desktop
+
+    linux_desktop.install_for_running_appimage()
     app.setStyle("Fusion")
     app.setPalette(dark_palette())
     app.setStyleSheet(STYLE)

@@ -45,6 +45,32 @@ def clean_speed(v):
     return _num(v, 0.01)
 
 
+def clean_inc(v, default, hi):
+    """A speed-key increment from the config: a whole number 1..hi, else the default."""
+    return min(hi, max(1, v)) if isinstance(v, int) and not isinstance(v, bool) else default
+
+
+def zoom_step(v, direction, pct=5):
+    """Zoom speed one pct % mark down or up (5 %: 0.07 up -> 0.10), kept inside 0.01..1."""
+    marks = 100 / pct
+    x = round(v * marks, 6)  # 0.55 * 20 is 11.000000000000002
+    return clean_speed(((math.floor(x) + 1) if direction > 0 else (math.ceil(x) - 1)) / marks)
+
+
+H_LOCK = 0.47  # tan(25°): a drag within 25° of level pans only
+V_LOCK = 0.27  # tan(15°): within 15° of straight up/down tilts only
+
+
+def axis_lock(dx, dy):
+    """A mostly-sideways (or mostly-vertical) video drag moves one axis only, so a pan doesn't drift into a tilt.
+    The horizontal band is wider: sideways moves are the common ones and hands rarely drag perfectly level."""
+    if abs(dy) <= abs(dx) * H_LOCK:
+        return dx, 0.0
+    if abs(dx) <= abs(dy) * V_LOCK:
+        return 0.0, dy
+    return dx, dy
+
+
 def normalise(x, y):
     """Clip each axis to -1..1, and shrink a diagonal so it is no faster than a straight move."""
     x, y = max(-1.0, min(1.0, x)), max(-1.0, min(1.0, y))
