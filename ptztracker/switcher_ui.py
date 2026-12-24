@@ -1,6 +1,7 @@
-"""Settings → Switcher: the GoStream tally (which input is on program) and the OBS link (stream start for chapters).
+"""Settings → Switcher: the GoStream tally (which input is on program) and the OBS link (stream start for chapters,
+and the scenes the phone remote can switch).
 
-Both links run on their own threads and only read; their state is relayed onto the Qt thread with signals."""
+Both links run on their own threads; their state is relayed onto the Qt thread with signals."""
 import html
 
 from PySide6.QtCore import QObject, Signal
@@ -13,6 +14,8 @@ class SwitcherLinks(QObject):
     gs_program = Signal(object)  # 0-based program input, or None
     gs_status = Signal(bool, str)
     obs_status = Signal(bool, str)
+    obs_scenes = Signal()  # the scene list or the live scene changed
+    scene_failed = Signal(str, str)  # remote device id, why its scene switch failed
 
     def __init__(self, win):
         super().__init__(win)
@@ -35,6 +38,8 @@ class SwitcherLinks(QObject):
         self.gs_program.connect(self._on_program)
         self.gs_status.connect(self._on_gs_status)
         self.obs_status.connect(self._on_obs_status)
+        self.obs_scenes.connect(self._push_remote)
+        self.scene_failed.connect(lambda cid, text: self.win.remote.toast(cid, text))
         self._tab = None
 
     # ---------------- lifecycle
@@ -69,11 +74,12 @@ class SwitcherLinks(QObject):
         o = self.obs_cfg
         if o["enabled"] and o["address"].strip():
             self.obs_detail = "Connecting…"
-            self.link = obs_link.OBSLink(o["address"], o["password"], self.obs_status.emit)
+            self.link = obs_link.OBSLink(o["address"], o["password"], self.obs_status.emit, self.obs_scenes.emit)
             self.link.start()
         else:
             self.obs_detail = "Off" if not o["enabled"] else "No OBS address set"
         self._refresh_tab()
+        self._push_remote()
 
     def _stop_obs(self):
         if self.link:
@@ -106,6 +112,31 @@ class SwitcherLinks(QObject):
     def _on_obs_status(self, connected, detail):
         self.obs_connected, self.obs_detail = connected, detail
         self._refresh_tab()
+        self._push_remote()
+
+    # ---------------- OBS scenes for the phone remote
+    def _push_remote(self):
+        self.win.remote.push_state()
+
+    def obs_state(self):
+        """The remote state's "obs" part. Read from the link itself, so a late signal from an old one can't mislead."""
+        if not self.obs_cfg["phone_scenes"]:
+            return {"allowed": False}
+        link = self.link
+        if link is None:
+            detail = "No OBS address set on the PC" if self.obs_cfg["enabled"] else "The OBS connection is off on the PC"
+            return {"allowed": True, "connected": False, "detail": detail, "scenes": [], "scene": None}
+        return {"allowed": True, "connected": link.connected, "detail": link.detail, "scenes": link.scenes,
+                "scene": link.scene if link.connected else None}
+
+    def switch_scene(self, name, cid):
+        """A phone (cid) asked for a scene. It hears back only when it didn't work: the live mark comes from OBS."""
+        if not self.obs_cfg["phone_scenes"]:
+            self.scene_failed.emit(cid, "Switching OBS scenes from a phone is turned off on the PC")
+        elif self.link is None:
+            self.scene_failed.emit(cid, self.obs_state()["detail"])
+        else:
+            self.link.switch_scene(name, lambda ok, error: None if ok else self.scene_failed.emit(cid, error))
 
     # ---------------- settings tab
     def tab(self):
@@ -135,11 +166,11 @@ class SwitcherLinks(QObject):
         v.addWidget(setting("Status", "Without an answer from the switcher, the ring shows the auto director's guess", self.gs_label))
 
         v.addSpacing(8)
-        v.addWidget(label("OBS (chapter times)", "section"))
-        self.obs_switch = Switch("Read the stream start from OBS")
+        v.addWidget(label("OBS", "section"))
+        self.obs_switch = Switch("Connect to OBS")
         self.obs_switch.setChecked(self.obs_cfg["enabled"])
         self.obs_switch.toggled.connect(self._obs_toggled)
-        v.addWidget(setting("Stream start", "Chapters count from the moment OBS went live. It only reads OBS.", self.obs_switch))
+        v.addWidget(setting("OBS connection", "Chapters count from the moment OBS went live. It changes nothing in OBS unless phones may switch scenes, below.", self.obs_switch))
         self.obs_addr = QLineEdit(self.obs_cfg["address"])
         self.obs_addr.setPlaceholderText("192.168.254.50:4455")
         self.obs_addr.setFixedWidth(240)
@@ -150,6 +181,10 @@ class SwitcherLinks(QObject):
         self.obs_pw.setFixedWidth(240)
         self.obs_pw.editingFinished.connect(self._obs_fields)
         v.addWidget(setting("Password", "From Show Connect Info in OBS", self.obs_pw))
+        self.scenes_switch = Switch("Let phones switch OBS scenes")
+        self.scenes_switch.setChecked(self.obs_cfg["phone_scenes"])
+        self.scenes_switch.toggled.connect(self._scenes_toggled)
+        v.addWidget(setting("Scenes on the phone remote", "Adds a Scenes tab for every paired phone. A tap there changes the live scene straight away, even while this PC drives the camera.", self.scenes_switch))
         self.obs_label = label("", "muted", wrap=True)
         v.addWidget(setting("Status", "Retries by itself if OBS restarts", self.obs_label))
         v.addStretch(1)
@@ -182,6 +217,13 @@ class SwitcherLinks(QObject):
     def _obs_toggled(self, on):
         self.obs_cfg["enabled"] = bool(on)
         self.start_obs()
+        self.win._save()
+
+    def _scenes_toggled(self, on):
+        self.obs_cfg["phone_scenes"] = bool(on)
+        if on and not self.obs_cfg["enabled"]:
+            self.obs_switch.setChecked(True)  # scenes need the connection
+        self._push_remote()
         self.win._save()
 
     def _obs_fields(self):

@@ -17,7 +17,7 @@ import threading
 log = logging.getLogger("ptztracker.obs")
 
 DEFAULT_PORT = 4455
-DEFAULTS = {"enabled": False, "address": "", "password": ""}
+DEFAULTS = {"enabled": False, "address": "", "password": "", "phone_scenes": False}  # phone_scenes: phones may switch scenes
 RETRY = 5.0  # seconds between connection attempts
 POLL = 5.0  # re-read the stream status this often
 # events after which the stream / recording state changed

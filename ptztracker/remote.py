@@ -29,7 +29,8 @@ PIN_TRIES = 5  # wrong PINs in a row before pairing locks for PIN_LOCKOUT second
 PIN_LOCKOUT = 30.0
 PIN_LEN = 6  # 600 guesses an hour get past 4 digits in about 17 h; 6 digits take about 70 days
 HOLD_KINDS = ("joy", "zoom", "focus")
-ACTIONS = {"take", "track", "release", "stop", "home", "stage_shot", "focus_once", "focus_auto", "speed", "auto_pick", "pick", "preset"}
+ACTIONS = {"take", "track", "release", "stop", "home", "stage_shot", "focus_once", "focus_auto", "speed", "auto_pick", "pick", "preset", "scene"}
+SCENE_NAME_MAX = 256  # characters
 
 
 def new_pin():
@@ -112,6 +113,11 @@ def clean_command(msg):
             if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= 20:
                 return None
             out["n"], out["store"] = n, bool(msg.get("store"))
+        elif a == "scene":
+            name = msg.get("name")
+            if not isinstance(name, str) or not 0 < len(name) <= SCENE_NAME_MAX:
+                return None
+            out["name"] = name
         return out
     return None
 
@@ -121,7 +127,8 @@ PC = "pc"
 
 class Lease:
     """Who drives the camera: the PC, or one remote device. The PC always wins: a remote takes control with its
-    Take control button, and any input at the PC takes it straight back. Stop works from every device, always."""
+    Take control button, and any input at the PC takes it straight back. Stop works from every device, always, and so do
+    OBS scenes (when the PC allows them): they don't move the camera."""
 
     def __init__(self):
         self.holder = PC
@@ -131,7 +138,7 @@ class Lease:
         if who == self.holder:
             return True
         if msg is not None:
-            if msg.get("t") == "act" and msg.get("a") in ("stop", "take"):
+            if msg.get("t") == "act" and msg.get("a") in ("stop", "take", "scene"):
                 return True
             if msg.get("t") == "joy" and msg.get("x") == 0 and msg.get("y") == 0:
                 return True  # letting go is always fine

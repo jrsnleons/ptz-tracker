@@ -18,7 +18,9 @@ for _k in ("XDG_CONFIG_HOME", "XDG_STATE_HOME"):
     os.environ.pop(_k, None)
 os.environ["PTZ_NO_UPDATE_CHECK"] = "1"
 
-from ptztracker import gostream, obs_link
+from PySide6.QtCore import QObject
+
+from ptztracker import gostream, obs_link, switcher_ui
 
 ok = True
 
@@ -298,6 +300,13 @@ def main():
     answers.clear()
     link.switch_scene("Sermon", lambda ok_, err: answers.append((ok_, err)))
     check("a stopped link still answers", len(answers) == 1 and not answers[0][0], answers)
+
+    # the settings: an OBS setup from 1.6 keeps working, with scene switching off
+    class Win(QObject):
+        cfg = {"director": {"ptz_input": 3}, "obs": {"enabled": True, "address": "10.0.0.5", "password": "x"}}
+
+    lk = switcher_ui.SwitcherLinks(Win())
+    check("an old OBS setup loads, scene switching starts off", lk.obs_cfg == {"enabled": True, "address": "10.0.0.5", "password": "x", "phone_scenes": False}, lk.obs_cfg)
 
     # the window: the switcher's answer beats the director's guess on the tally ring
     from PySide6.QtWidgets import QApplication

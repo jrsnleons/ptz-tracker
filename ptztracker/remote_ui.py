@@ -118,6 +118,7 @@ class RemoteControl(QObject):
             "preview": rm.PREVIEW_FPS.get(self.cfg["preview"], 0) > 0,
             "allow_store": bool(self.cfg["allow_store"]),
             "driver": self.lease.name,
+            "obs": w.links.obs_state(),
         }
 
     def push_state(self, force=False):
@@ -214,6 +215,8 @@ class RemoteControl(QObject):
                 self._nag_at[cid] = now
                 self.toast(cid, f"{self.lease.name} is driving. Tap Take control first.")
             return
+        if t == "act" and msg["a"] == "scene":
+            return w.links.switch_scene(msg["name"], cid)
         if t in rm.HOLD_KINDS and not self.watch_timer.isActive():
             self.watch_timer.start()
         if t == "joy":

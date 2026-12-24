@@ -79,6 +79,8 @@ def test_messages():
     check("unknown types and actions are ignored", c({"t": "rm -rf"}) is None and c({"t": "act", "a": "quit"}) is None and c([1]) is None)
     check("preset outside 1-20 is ignored", c({"t": "act", "a": "preset", "n": 21}) is None and c({"t": "act", "a": "preset", "n": True}) is None)
     check("preset store flag kept", c({"t": "act", "a": "preset", "n": 3, "store": 1}) == {"t": "act", "a": "preset", "n": 3, "store": True})
+    check("scene name kept as it is", c({"t": "act", "a": "scene", "name": " <b>Père</b> 🎄"}) == {"t": "act", "a": "scene", "name": " <b>Père</b> 🎄"})
+    check("a scene without a usable name is ignored", all(c({"t": "act", "a": "scene", "name": n}) is None for n in ("", None, 3, ["x"], "x" * 257)) and c({"t": "act", "a": "scene"}) is None)
     check("pick is clamped to the frame", c({"t": "act", "a": "pick", "x": 1.5, "y": -1}) == {"t": "act", "a": "pick", "x": 1.0, "y": 0.0})
 
 
@@ -271,6 +273,53 @@ def test_window(app):
 
     s = r.state()
     check("state carries tracking, speed and the stage slot", s["speed"] == f"Pan/tilt {step + 1} · Zoom 50 %" and s["stage_preset"] == w.stage.home_preset and s["tracking"] is False)
+
+    # OBS scenes: allowed on the PC first, no need to drive the camera, failures go back to that phone
+    class Link:
+        connected, detail, stream_start = True, "Connected", None
+        scenes, scene = ["Sermon", "Lyrics"], "Sermon"
+        asked, answer = [], (True, "")
+
+        def switch_scene(self, name, done):
+            self.asked.append(name)
+            done(*self.answer)
+
+        def stop(self):
+            pass
+
+    toasts = []
+    r.toast = lambda cid, text: toasts.append((cid, text))
+    w.links.link = link = Link()
+    check("scenes from phones start off", w.links.obs_cfg["phone_scenes"] is False and r.state()["obs"] == {"allowed": False}, r.state()["obs"])
+    r.lease.take(rm.PC, "")
+    r.on_command("c1", {"t": "act", "a": "scene", "name": "Lyrics"})
+    check("a scene tap is refused while it is off, and the phone is told", link.asked == [] and toasts and toasts[-1][0] == "c1" and "turned off" in toasts[-1][1], (link.asked, toasts))
+    started = []
+    w.links.start_obs = lambda: started.append(True)
+    w.links.scenes_switch.setChecked(True)
+    check("allowing scenes turns the OBS connection on too", w.links.obs_cfg["phone_scenes"] and w.links.obs_cfg["enabled"] and w.links.obs_switch.isChecked() and started, w.links.obs_cfg)
+    check("the phone gets the scenes and the live one", r.state()["obs"] == {"allowed": True, "connected": True, "detail": "Connected", "scenes": ["Sermon", "Lyrics"], "scene": "Sermon"}, r.state()["obs"])
+    toasts.clear()
+    r.on_command("c1", {"t": "act", "a": "scene", "name": "Lyrics"})
+    check("a phone that isn't driving the camera can switch scenes", link.asked == ["Lyrics"] and r.lease.holder == "pc" and not toasts, (link.asked, toasts))
+    link.answer = (False, "OBS did not answer")
+    r.on_command("c2", {"t": "act", "a": "scene", "name": "Lyrics"})
+    pump(app, 0.05)
+    check("a failed switch is told to the phone that asked", toasts == [("c2", "OBS did not answer")], toasts)
+    link.connected, link.detail = False, "OBS does not answer"
+    o = r.state()["obs"]
+    check("OBS gone: names kept, no live scene, the reason", o["scenes"] == ["Sermon", "Lyrics"] and o["scene"] is None and not o["connected"] and o["detail"] == "OBS does not answer", o)
+    w.links.link = None
+    o = r.state()["obs"]
+    check("no OBS link: says so instead of an empty tab", not o["connected"] and o["detail"], o)
+    toasts.clear()
+    r.on_command("c1", {"t": "act", "a": "scene", "name": "Lyrics"})
+    pump(app, 0.05)
+    check("...and a tap says it too", len(toasts) == 1, toasts)
+    w.links.scenes_switch.setChecked(False)
+    check("turned off again: the phone loses the scenes", r.state()["obs"] == {"allowed": False} and w.links.obs_cfg["enabled"])
+    del w.links.start_obs, r.toast
+    r.on_command("c1", {"t": "act", "a": "take"})
 
     # enabling from the tab starts the server and keeps the PIN
     r.cfg["port"] = free_port()
