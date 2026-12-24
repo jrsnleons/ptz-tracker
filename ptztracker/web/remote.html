@@ -104,6 +104,17 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
 #storeBtn { min-height: 36px; border-radius: 8px; background: transparent; border: 1px dashed var(--dim); color: var(--ink2); font-size: 13px; font-weight: 600; padding: 0 12px; }
 #storeBtn.on { background: var(--amber); border: 1px solid var(--amber); color: #2A1A00; }
 
+/* OBS scenes */
+.scenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.scene { min-height: 72px; border-radius: 12px; background: var(--raised); border: 2px solid var(--line); display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px; padding: 10px 12px; min-width: 0; text-align: left; }
+.scene:active { background: var(--press); }
+.scene b { font-size: 16px; font-weight: 600; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.scene span { font-size: 12px; font-weight: 700; color: var(--red); }
+.scene.pending span { color: var(--ink2); }
+.scene.live { border-color: var(--red); }
+.scene:disabled { opacity: .45; cursor: default; background: var(--raised); }
+#scenesNote { font-size: 14px; color: var(--ink2); }
+
 /* manual */
 .manual { display: flex; flex-direction: column; gap: 16px; }
 /* the framed panel is for tablets; on a phone the controls sit straight on the page */
@@ -137,8 +148,9 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
   main > .col > :not(.video-wrap) { margin-left: 12px; margin-right: 12px; }
   #releaseBtn, #autoBtn { display: none; }
   #tabs { display: grid; }
-  body[data-tab="move"] .presets-box { display: none; }
-  body[data-tab="presets"] .manual { display: none; }
+  body:not([data-tab="presets"]) .presets-box { display: none; }
+  body:not([data-tab="move"]) .manual { display: none; }
+  body:not([data-tab="scenes"]) .scenes-box { display: none; }
   .manual .head { display: none; }
   #hint { display: none; }
   .extra-row { display: flex !important; }
@@ -156,6 +168,8 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
   .presets { grid-template-columns: repeat(10, minmax(0, 1fr)); }
   .manual { flex: 1; overflow-y: auto; }
   .video { max-height: calc(100vh - 330px); width: auto; align-self: center; max-width: 100%; }
+  body.has-scenes .video { max-height: calc(100vh - 460px); }  /* leaves room for the first row of scenes */
+  .scene { min-height: 60px; }
 }
 /* tablet portrait / small landscape: one column, everything visible */
 @media (min-width: 600px) and (max-width: 899px), (min-width: 600px) and (orientation: portrait) {
@@ -209,6 +223,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
       <div class="seg" id="tabs" role="tablist">
         <button type="button" data-tab="move" class="sel" role="tab">Move</button>
         <button type="button" data-tab="presets" role="tab">Presets</button>
+        <button type="button" data-tab="scenes" role="tab" id="scenesTab" hidden>Scenes</button>
       </div>
 
       <div class="presets-box col" style="gap: 8px">
@@ -222,6 +237,12 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
           </div>
         </div>
         <div class="presets" id="presets"></div>
+      </div>
+
+      <div class="scenes-box col" id="scenesBox" style="gap: 8px" hidden>
+        <div class="head"><span class="label">OBS scenes</span><span class="grow"></span><span class="sub">A tap goes live straight away</span></div>
+        <div id="scenesNote" role="status" hidden></div>
+        <div class="scenes" id="scenes"></div>
       </div>
     </div>
 
@@ -345,6 +366,7 @@ document.addEventListener("touchmove", e => { if (e.touches.length > 1) e.preven
       releaseAll(false);
       $("dot").className = "dot warn";
       $("latency").textContent = "";
+      renderScenes();
       if (e.code === 4003) { store.del("ptz_token"); token = null; return showPair("This device was unpaired on the PC."); }
       if (e.code === 4001) setBanner("Disconnected from the PC · reconnecting…");
       scheduleReconnect();
@@ -369,7 +391,7 @@ document.addEventListener("touchmove", e => { if (e.touches.length > 1) e.preven
     if (m.t === "pong") $("latency").textContent = Math.round(performance.now() - m.ts) + " ms";
     else if (m.t === "state") { state = m; render(); }
     else if (m.t === "ov") pendingOv = m;
-    else if (m.t === "toast") toast(m.text);
+    else if (m.t === "toast") { toast(m.text); setPending(null); }
     else if (m.t === "lease") { $("lease").hidden = !!m.you; $("leaseText").textContent = (m.driver || "The PC") + " is driving"; }
   }
   function toast(text) {
@@ -418,6 +440,7 @@ document.addEventListener("touchmove", e => { if (e.touches.length > 1) e.preven
     $("storeBtn").hidden = !s.allow_store;
     if (!s.allow_store && storing) setStoring(false);
     renderPresets();
+    renderScenes();
     $("videoEmpty").hidden = !!s.preview && !!lastFrameAt && performance.now() - lastFrameAt < 3000;
     $("videoEmpty").textContent = !s.preview ? "Video preview is off on the PC" : s.camera ? "Waiting for video…" : "No camera connected on the PC";
     $("hint").hidden = !s.preview;
@@ -435,6 +458,47 @@ document.addEventListener("touchmove", e => { if (e.touches.length > 1) e.preven
     });
     [...$("bankSeg").children].forEach((b) => b.classList.toggle("sel", +b.dataset.bank === bank));
   }
+  // OBS scenes. The live mark only ever comes from OBS, never from the tap, so it can't claim a switch that didn't happen.
+  // Until OBS reports it (it does so when the transition is over), the tapped scene says Switching….
+  let sceneKey = null, pendingScene = null, pendingTimer = 0;
+  function setPending(name) {
+    clearTimeout(pendingTimer);
+    pendingScene = name;
+    if (name !== null) pendingTimer = setTimeout(() => setPending(null), 10000);
+    renderScenes();
+  }
+  function renderScenes() {
+    const o = state.obs || {}, names = o.scenes || [], allowed = !!o.allowed, ready = allowed && !!o.connected && !!ws;
+    $("scenesTab").hidden = $("scenesBox").hidden = !allowed;
+    document.body.classList.toggle("has-scenes", allowed);
+    if (!ready || pendingScene === o.scene) pendingScene = null;
+    if (!allowed && document.body.dataset.tab === "scenes") showTab("move");
+    const key = JSON.stringify(names);
+    if (key !== sceneKey) {  // rebuilt only when the list changed, so a state update never swallows a tap
+      sceneKey = key;
+      $("scenes").replaceChildren(...names.map((name) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "scene";
+        const t = document.createElement("b");
+        t.textContent = name;
+        b.append(t, document.createElement("span"));
+        b.addEventListener("click", () => { act("scene", { name }); setPending(name); });
+        return b;
+      }));
+    }
+    [...$("scenes").children].forEach((b, i) => {
+      const live = ready && names[i] === o.scene, pending = names[i] === pendingScene;
+      b.disabled = !ready;
+      b.classList.toggle("live", live);
+      b.classList.toggle("pending", pending);
+      b.lastChild.textContent = live ? "● LIVE" : "Switching…";
+      b.lastChild.hidden = !live && !pending;
+      b.setAttribute("aria-pressed", live ? "true" : "false");
+    });
+    const note = !ws ? "The PC is not connected" : !o.connected ? o.detail || "OBS is not connected" : names.length ? "" : "Reading the scenes…";
+    $("scenesNote").textContent = note;
+    $("scenesNote").hidden = !note;
+  }
   function setStoring(on) {
     storing = on;
     $("storeBtn").classList.toggle("on", on);
@@ -443,11 +507,11 @@ document.addEventListener("touchmove", e => { if (e.touches.length > 1) e.preven
   }
   $("storeBtn").addEventListener("click", () => setStoring(!storing));
   $("bankSeg").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { bank = +b.dataset.bank; renderPresets(); } });
-  $("tabs").addEventListener("click", (e) => {
-    const b = e.target.closest("button"); if (!b) return;
-    document.body.dataset.tab = b.dataset.tab;
-    [...$("tabs").children].forEach((x) => x.classList.toggle("sel", x === b));
-  });
+  function showTab(tab) {
+    document.body.dataset.tab = tab;
+    [...$("tabs").children].forEach((x) => x.classList.toggle("sel", x.dataset.tab === tab));
+  }
+  $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) showTab(b.dataset.tab); });
   $("trackBtn").addEventListener("click", () => act("track"));
   $("releaseBtn").addEventListener("click", () => act("release"));
   $("releaseBtn2").addEventListener("click", () => act("release"));

@@ -86,6 +86,14 @@ The window is the video with a bar floating at its bottom (**✕** release · **
 #### Who drives (one at a time)
 The PC drives the camera until a phone takes over: the remote shows *This PC is driving* with a **Take control** button. Once a phone has control, any key or click in the PTZ Tracker window takes it straight back (the phone gets *The PC took control*), and a phone that disconnects hands control back to the PC. Only the driver can move the camera; **Stop camera works from every device, always.**
 
+#### OBS scenes on the phone
+Like the OBS Blade app: a *Scenes* tab (on a tablet, a row under the presets) with one button per OBS scene, in OBS's order. A tap makes that scene live straight away with OBS's own transition, also in Studio Mode. The button says *Switching…* until OBS reports the change, then *● LIVE* in red, so the mark is always what OBS really shows, also after a switch made in OBS.
+
+1. In OBS (28+): *Tools → WebSocket Server Settings → Enable*, then *Show Connect Info*.
+2. In PTZ Tracker: *Settings → Switcher*, type the OBS address and password, and turn on *Let phones switch OBS scenes* (off by default; it applies to every paired phone).
+
+Scenes don't move the camera, so they work without *Take control*: one person can drive the camera while another switches scenes. If OBS closes, the buttons grey out and the page says why. The GoStream is not touched: OBS gets its finished picture, so OBS scenes don't choose the camera.
+
 #### From outside the church network (Tailscale)
 The remote only listens on the local network. To use it from anywhere (home, mobile data), put the PC and your phone on the same [Tailscale](https://tailscale.com) account; nothing is opened to the internet and the church router needs no changes.
 
@@ -131,7 +139,7 @@ Each slot shows a **picture of its shot**. Storing a preset takes one from the v
 ### On-air tally and OBS (Settings → Switcher)
 **GoStream tally** (on by default): the app keeps a connection to the GoStream (`gostream_ip`) and asks which input is on program. When it is the PTZ's input (*PTZ input*, same as the planner's Setup), the video shows the red *ON AIR* ring, also after a cut made by hand on the switcher. While the switcher reports nothing, the ring falls back to the auto director's guess. It only reads. The reply format comes from GoStream Control and is not yet checked on the real switcher: watch the *Status* line in that tab at a rehearsal.
 
-**OBS** (off by default) is only for chapter times: OBS sees the GoStream's mixed output, so it cannot tell which camera is live, but it knows when the stream started. Turn it on with the streaming PC's address and password (OBS 28+: *Tools → WebSocket Server Settings → Enable*, then *Show Connect Info*). It never changes anything in OBS and reconnects by itself.
+**OBS** (off by default) is for chapter times and for [scenes on the phone](#obs-scenes-on-the-phone): OBS sees the GoStream's mixed output, so it cannot tell which camera is live, but it knows when the stream started. Turn it on with the streaming PC's address and password (OBS 28+: *Tools → WebSocket Server Settings → Enable*, then *Show Connect Info*). It changes nothing in OBS unless you let phones switch scenes, and reconnects by itself.
 
 ### Chapters (sermon markers)
 **Chapters** (top bar) builds YouTube chapters for the service. `F4` marks the sermon, `F3` marks any other chapter (rename it in the window afterwards), and with a ProPresenter address set each new presentation (song titles) becomes a chapter by itself once the first mark is made. Times count from OBS's stream start when the OBS link knows it, else from *Stream started now*, else from the first mark. Marks closer than 10 s merge (the later title wins). *Copy for YouTube* puts the `00:00 Title` lines on the clipboard; they are also written to `chapters/<date>.txt` next to `config.json` after every mark, and the marks survive a restart. *New service* clears them; marks older than 12 hours are dropped at launch.
