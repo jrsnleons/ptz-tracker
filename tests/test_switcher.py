@@ -1,5 +1,5 @@
-"""The switcher links: GoStream tally against a fake switcher, OBS stream start against a fake obs-websocket 5
-server (no hardware needed).
+"""The switcher links: GoStream tally against a fake switcher, OBS stream start and scene switching against a fake
+obs-websocket 5 server (no hardware needed).
 
     .venv/bin/python -m tests.test_switcher
 """
@@ -50,6 +50,7 @@ class FakeOBS:
             "Cams": [{"sourceName": "PTZ NDI", "sceneItemEnabled": True}],
             "Wide": [{"sourceName": "Wide NDI", "sceneItemEnabled": True}, {"sourceName": "PTZ NDI", "sceneItemEnabled": False}],
         }
+        self.order = ["Sermon", "Cams", "Wide"]  # top to bottom, as in OBS's scene list
         self.sockets = []
         self.loop = None
 
@@ -72,12 +73,32 @@ class FakeOBS:
         threading.Thread(target=run, daemon=True).start()
         ready.wait(5)
 
-    def set_program(self, name):
+    async def event(self, kind, data):
+        for ws in list(self.sockets):
+            await ws.send_json({"op": 5, "d": {"eventType": kind, "eventIntent": 4, "eventData": data}})
+
+    def run(self, coro):
+        asyncio.run_coroutine_threadsafe(coro, self.loop).result(2)
+
+    def set_program(self, *names):
         async def go():
-            self.program = name
+            for name in names:
+                self.program = name
+                await self.event("CurrentProgramSceneChanged", {"sceneName": name})
+        self.run(go())
+
+    def rename(self, old, new):
+        async def go():
+            self.order = [new if n == old else n for n in self.order]
+            self.program = new if self.program == old else self.program
+            await self.event("SceneNameChanged", {"oldSceneName": old, "sceneName": new})
+        self.run(go())
+
+    def close(self):
+        async def go():
             for ws in list(self.sockets):
-                await ws.send_json({"op": 5, "d": {"eventType": "CurrentProgramSceneChanged", "eventIntent": 4, "eventData": {"sceneName": name}}})
-        asyncio.run_coroutine_threadsafe(go(), self.loop).result(2)
+                await ws.close(code=1001)
+        self.run(go())
 
     async def ws(self, request):
         from aiohttp import WSMsgType, web
@@ -98,17 +119,29 @@ class FakeOBS:
                 continue
             d = m.json()["d"]
             kind, data = d["requestType"], d.get("requestData", {})
+            status = {"result": True, "code": 100}
             if kind == "GetInputList":
                 out = {"inputs": [{"inputName": "PTZ NDI"}, {"inputName": "Wide NDI"}, {"inputName": "Lyrics"}]}
             elif kind == "GetStreamStatus":
                 out = {"outputActive": self.streaming, "outputDuration": 90_000}
             elif kind == "GetCurrentProgramScene":
                 out = {"sceneName": self.program, "currentProgramSceneName": self.program}
+            elif kind == "GetSceneList":  # sceneIndex 0 is the bottom of OBS's list
+                n = len(self.order)
+                out = {"currentProgramSceneName": self.program, "currentPreviewSceneName": None,
+                       "scenes": [{"sceneIndex": i, "sceneName": self.order[n - 1 - i]} for i in range(n)]}
+            elif kind == "SetCurrentProgramScene":
+                out = {}
+                if data["sceneName"] in self.order:
+                    self.program = data["sceneName"]
+                    await self.event("CurrentProgramSceneChanged", {"sceneName": self.program})
+                else:
+                    status = {"result": False, "code": 600, "comment": f"No source was found by the name of `{data['sceneName']}`."}
             elif kind in ("GetSceneItemList", "GetGroupSceneItemList"):
                 out = {"sceneItems": self.scenes.get(data["sceneName"], [])}
             else:
                 out = {}
-            await ws.send_json({"op": 7, "d": {"requestType": kind, "requestId": d["requestId"], "requestStatus": {"result": True, "code": 100}, "responseData": out}})
+            await ws.send_json({"op": 7, "d": {"requestType": kind, "requestId": d["requestId"], "requestStatus": status, "responseData": out}})
         self.sockets.remove(ws)
         return ws
 
@@ -231,6 +264,40 @@ def main():
     link.start()
     check("reads when OBS went live", wait_for(lambda: link.stream_start is not None) and abs(time.time() - 90 - link.stream_start) < 3, link.stream_start)
     link.stop()
+
+    # OBS: scenes for the phone remote
+    fake.program = "Sermon"
+    told = []
+    link = obs_link.OBSLink(f"127.0.0.1:{oport}", "secret", lambda c, d: None, lambda: told.append((list(link.scenes), link.scene)))
+    answers = []
+    link.switch_scene("Wide", lambda ok_, err: answers.append((ok_, err)))
+    check("switching before OBS is connected says so, at once", len(answers) == 1 and not answers[0][0] and "not connected" in answers[0][1], answers)
+    link.start()
+    check("scenes come in OBS's own order, with the live one", wait_for(lambda: told and told[-1] == (["Sermon", "Cams", "Wide"], "Sermon")), told)
+    n = len(told)
+    fake.set_program("Wide")
+    check("a switch made in OBS arrives at once", wait_for(lambda: link.scene == "Wide" and len(told) > n, 1.5), told)
+    for _ in range(5):
+        fake.set_program("Cams", "Sermon", "Wide", "Cams", "Sermon", "Cams", "Wide", "Sermon", "Wide", "Cams")
+    time.sleep(0.5)
+    check("quick switches in a row end on the scene that is really live", link.scene == fake.program == "Cams" and told[-1][1] == "Cams", told[-3:])
+    fake.rename("Wide", "Wide shot")
+    check("a renamed scene shows up by itself", wait_for(lambda: link.scenes == ["Sermon", "Cams", "Wide shot"], 1.5), link.scenes)
+    answers.clear()
+    link.switch_scene("Wide shot", lambda ok_, err: answers.append((ok_, err)))
+    check("switching a scene changes OBS and reports back", wait_for(lambda: answers == [(True, "")] and fake.program == "Wide shot" and link.scene == "Wide shot"), (answers, fake.program))
+    answers.clear()
+    link.switch_scene("Wide", lambda ok_, err: answers.append((ok_, err)))
+    check("a scene that is gone: a clear message, nothing changes", wait_for(lambda: answers) and not answers[0][0] and 'no scene called "Wide"' in answers[0][1] and fake.program == "Wide shot", answers)
+    fake.close()
+    check("OBS gone: no live scene, the names stay", wait_for(lambda: link.scene is None and told[-1] == (["Sermon", "Cams", "Wide shot"], None), 3), told[-1])
+    answers.clear()
+    link.switch_scene("Sermon", lambda ok_, err: answers.append((ok_, err)))
+    check("...and switching says OBS is not connected", wait_for(lambda: answers) and not answers[0][0] and "not connected" in answers[0][1], answers)
+    link.stop()
+    answers.clear()
+    link.switch_scene("Sermon", lambda ok_, err: answers.append((ok_, err)))
+    check("a stopped link still answers", len(answers) == 1 and not answers[0][0], answers)
 
     # the window: the switcher's answer beats the director's guess on the tally ring
     from PySide6.QtWidgets import QApplication
