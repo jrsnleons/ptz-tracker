@@ -53,6 +53,7 @@ class FakeOBS:
             "Wide": [{"sourceName": "Wide NDI", "sceneItemEnabled": True}, {"sourceName": "PTZ NDI", "sceneItemEnabled": False}],
         }
         self.order = ["Sermon", "Cams", "Wide"]  # top to bottom, as in OBS's scene list
+        self.too_early = 0  # connections that talked before the login was confirmed
         self.sockets = []
         self.loop = None
 
@@ -114,6 +115,13 @@ class FakeOBS:
         if msg.get("op") != 1 or msg["d"].get("authentication") != want:
             await ws.close(code=4009, message=b"Authentication failed.")
             return ws
+        try:  # like OBS: anything sent before it has confirmed the login ends the connection
+            await ws.receive(timeout=0.1)
+            self.too_early += 1
+            await ws.close(code=4007, message=b"You attempted to send a non-Identify message while not identified.")
+            return ws
+        except asyncio.TimeoutError:
+            pass
         await ws.send_json({"op": 2, "d": {"negotiatedRpcVersion": 1}})
         self.sockets.append(ws)
         async for m in ws:
@@ -264,6 +272,7 @@ def main():
     bad.stop()
     link = obs_link.OBSLink(f"127.0.0.1:{oport}", "secret", lambda c, d: None)
     link.start()
+    check("waits for OBS to confirm the login before asking anything", wait_for(lambda: link.connected, 1.5) and fake.too_early == 0, (fake.too_early, link.detail))
     check("reads when OBS went live", wait_for(lambda: link.stream_start is not None) and abs(time.time() - 90 - link.stream_start) < 3, link.stream_start)
     link.stop()
 
@@ -293,6 +302,7 @@ def main():
     check("a scene that is gone: a clear message, nothing changes", wait_for(lambda: answers) and not answers[0][0] and 'no scene called "Wide"' in answers[0][1] and fake.program == "Wide shot", answers)
     fake.close()
     check("OBS gone: no live scene, the names stay", wait_for(lambda: link.scene is None and told[-1] == (["Sermon", "Cams", "Wide shot"], None), 3), told[-1])
+    check("...with a reason in plain words, no error number", not link.connected and "OBS closed the connection" in link.detail and "1001" not in link.detail, link.detail)
     answers.clear()
     link.switch_scene("Sermon", lambda ok_, err: answers.append((ok_, err)))
     check("...and switching says OBS is not connected", wait_for(lambda: answers) and not answers[0][0] and "not connected" in answers[0][1], answers)

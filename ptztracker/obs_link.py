@@ -161,11 +161,12 @@ class OBSLink:
                     raise RuntimeError("OBS wants a password: type it in Settings → Switcher")
                 ident["authentication"] = auth_string(self.password, auth["salt"], auth["challenge"])
             await ws.send_json({"op": 1, "d": ident})
+            # wait for Identified: OBS hangs up (4007) on a request that gets there first, and on a wrong password (4009)
+            if (await asyncio.wait_for(ws.receive(), 5)).type != aiohttp.WSMsgType.TEXT:
+                raise self._closed(ws.close_code)
             reader = asyncio.ensure_future(self._read(ws))
             reader.add_done_callback(self._fail_pending)
             try:
-                # the first request only answers once Identified; a wrong password closes the socket instead
-                await self._request("GetVersion", {})
                 self._status(True, "Connected")
                 while not self._stop.is_set() and not ws.closed:
                     self._kick.clear()  # before the refresh: an event that lands during it must bring another one
@@ -209,10 +210,12 @@ class OBSLink:
                     self._scenes(self.scenes, d.get("eventData", {}).get("sceneName") or self.scene)
                 if kind in REFRESH_EVENTS or kind in SCENE_EVENTS:
                     self._kick.set()
-        code = ws.close_code
-        if code == 4009:
-            raise RuntimeError("Authentication failed (4009)")
-        raise RuntimeError(f"OBS closed the connection ({code})")
+        raise self._closed(ws.close_code)
+
+    @staticmethod
+    def _closed(code):
+        log.info("OBS closed the connection (%s)", code)
+        return RuntimeError("Authentication failed (4009)" if code == 4009 else "OBS closed the connection. Trying again…")
 
     async def _stream_time(self):
         """When OBS's stream (else its recording) began, for chapter times."""
