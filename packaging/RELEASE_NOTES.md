@@ -1,6 +1,10 @@
-## PTZ Tracker 1.6.2
+## PTZ Tracker 1.7.0
 
 ### What's new
+- **Switch OBS scenes from your phone.** The phone remote has a *Scenes* tab with a button for every OBS scene, like the OBS Blade app. Tap one and OBS switches to it; the live scene is marked in red and follows changes made in OBS too. It works without *Take control*, so one person can drive the camera while another switches scenes. To turn it on, type the OBS address and password in *Settings → Switcher* and switch on *Let phones switch OBS scenes* (off by default; it applies to every paired phone).
+- **OBS connects on the first try.** The connection sometimes failed at first and only came back 5 seconds later. This also affected chapter times.
+
+### In 1.6.2
 - **Stage shot knows where the camera is again.** Over the Canon API, 1.6.1 could keep an old camera position after a move, so the stage borders were drawn and checked in the wrong place and *Home* misjudged the trip back. The position now follows every move.
 
 ### In 1.6.1
