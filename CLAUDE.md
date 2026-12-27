@@ -48,7 +48,7 @@ Python 3.12. Mac venv is `.venv` (created by `./run.sh` with `uv`); Windows uses
 ## Releases and branches
 
 - `ptztracker/version.py` is the single version source; specs, `build_win.ps1`, the installer and `.github/workflows/release.yml` read it.
-- Release: bump `version.py`, update `packaging/RELEASE_NOTES.md` (its *What's new* section becomes the in-app notes), commit, tag `vX.Y.Z`, push tags. The workflow builds Windows, Mac and Linux (AppImage on Ubuntu 22.04 for glibc reach), self-tests, and publishes with `latest.json` (`packaging/make_latest.py`). The tag must match `version.py` or publish fails.
+- Release: bump `version.py`, update `packaging/RELEASE_NOTES.md` (its *What's new* section becomes the in-app notes), commit, tag `vX.Y.Z`, push tags. The workflow builds Windows, Mac and Linux (AppImage on Ubuntu 22.04 for glibc reach), self-tests, and publishes with `latest.json` (`packaging/make_latest.py`). The tag must match `version.py` or publish fails. When the release is made on GitHub's page instead of by pushing a tag, tick *Set as a pre-release*: otherwise it is "latest" with no files, and the app's update check gets a 404 until the build is done. The workflow's last step makes it the latest release.
 - `windows-port` is the cross-platform source of truth; `master` gets fast-forwarded to it after 1.2 ships. Check which branch you are on before release work.
 - `docs/DESIGN-1.2.md` is the design spec for the 1.2 features.
 

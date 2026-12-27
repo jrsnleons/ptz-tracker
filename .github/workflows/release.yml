@@ -109,3 +109,8 @@ jobs:
             release/PTZ-Tracker-mac.zip
             release/PTZ-Tracker-x86_64.AppImage
             release/latest.json
+      # A release made by hand as a pre-release keeps the old version "latest" (so update checks keep working) until here
+      - name: Make it the latest release, now that its files are attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest

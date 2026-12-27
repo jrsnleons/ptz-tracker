@@ -11,6 +11,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
@@ -134,8 +135,13 @@ def ssl_context():
 
 def fetch_latest(url=LATEST_URL, timeout=10):
     req = urllib.request.Request(url, headers={"User-Agent": "PTZ-Tracker-updater"})
-    with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as r:
-        return parse_latest(r.read(1 << 20))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as r:
+            return parse_latest(r.read(1 << 20))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:  # a release published by hand is "latest" before the workflow has attached its files
+            raise RuntimeError("a new version is being prepared. Try again in about 15 minutes.") from e
+        raise
 
 
 def download(url, dest, progress=None, timeout=20):

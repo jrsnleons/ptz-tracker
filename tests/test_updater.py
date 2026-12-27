@@ -144,6 +144,12 @@ def download_checks():
     check("wrong hash raises and deletes the file", raises(base + "/x.bin", "0" * 64) and not os.path.exists(dest))
     check("empty hash raises and deletes the file", raises(base + "/x.bin", "") and not os.path.exists(dest))
     check("a 404 raises and leaves no file", raises(base + "/missing.bin", good) and not os.path.exists(dest))
+    try:
+        updater.fetch_latest(base + "/missing.json")
+        said = ""
+    except Exception as e:
+        said = str(e)
+    check("no update file yet (a release still building) is said in plain words", "being prepared" in said and "404" not in said, said)
     srv.shutdown()
 
 
