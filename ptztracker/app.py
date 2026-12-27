@@ -52,7 +52,7 @@ from .stage import StageBounds, StageSettings, pixel_to_angle
 from .tracking import TrackSettings
 from .config import load_config, save_config
 from .video_view import VideoView
-from .picture_panel import CONTROLS as PIC_CONTROLS, CanonPicturePanel
+from .picture_panel import CONTROLS as PIC_CONTROLS, CanonPicturePanel, value_text
 from .update_ui import UpdateMixin
 from .widgets import PresetButton, DIM, GROUND, INK2, LINE, MOD, AMBER, OK, RED, Dial, line_icon, Disclosure, check_address, dial, KeyButton, STYLE, Switch, TrackButton, dark_palette, dot_icon, hold_button, label, nofocus, resource_path, section, set_flag, setting, slider, stat, tile
 from .worker import TrackerWorker
@@ -84,6 +84,7 @@ LOCKS = (("Don't pan (left/right)", "lock_horizontal"), ("Don't tilt (up/down)",
 
 class MainWindow(UpdateMixin, QMainWindow):
     canon_state = Signal(dict)  # the camera's info list: presets, picture values (from the Canon client's thread)
+    canon_kept = Signal(str, str)  # a picture change the camera didn't take: control key, the value it has instead
     update_checked = Signal(object, str, bool)  # release or None, error, was it a manual check
     update_progress = Signal(int)
     update_ready = Signal(str, str)  # downloaded file, error
@@ -159,6 +160,7 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.view.bounds_edit_done.connect(self._bounds_edit_done)
 
         self.canon_state.connect(self._canon_update)
+        self.canon_kept.connect(self._canon_kept)
         self.update_checked.connect(self._update_checked)
         self.update_progress.connect(self._update_progress)
         self.update_ready.connect(self._update_ready)
@@ -443,7 +445,9 @@ class MainWindow(UpdateMixin, QMainWindow):
 
             ip = self.ip_edit.text().strip()
             if ip:
-                self.poller = canon_http.CanonClient(ip, self.user_edit.text().strip(), self.pass_edit.text(), on_state=self.canon_state.emit)
+                self.poller = canon_http.CanonClient(
+                    ip, self.user_edit.text().strip(), self.pass_edit.text(), on_state=self.canon_state.emit, on_kept=self.canon_kept.emit
+                )
                 self.canon_api = canon_http.CanonAPI(self.poller, zoom_linked=lambda: self.cfg["zoom_scaled_speed"])
             ctrl = self.control_kind.currentText()
             if ctrl == "Canon API":
@@ -1111,6 +1115,12 @@ class MainWindow(UpdateMixin, QMainWindow):
         self.canon_info = info
         self.pic_panel.update_state(info)
         self._refresh_presets()
+
+    def _canon_kept(self, key, value):
+        """The camera answered OK to a picture change but has another value: say so, as the control moves back by itself."""
+        if self.canon_api is not None and key in PIC_CONTROLS:
+            title, fmt = PIC_CONTROLS[key]
+            self.view.toast(f"The camera kept {title} at {value_text(fmt, value)}")
 
     def camera_home(self):
         self._manual_reset()

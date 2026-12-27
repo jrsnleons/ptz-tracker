@@ -59,7 +59,7 @@ PARTNER = {**AUTO, **TYPE}
 STEPPED = {"me.gain": 1, "wb.kelvin": 100, "ac": 1}  # sliders that get - / + buttons: key -> step in raw units (a list slider steps by one choice)
 
 
-def _text(fmt, v):
+def value_text(fmt, v):
     try:
         return fmt(v)
     except (TypeError, ValueError):
@@ -177,7 +177,7 @@ class CanonPicturePanel(QWidget):
         w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         w.setMinimumContentsLength(4)
         for c in choices:
-            w.addItem(_text(fmt, c), c)
+            w.addItem(value_text(fmt, c), c)
         w.activated.connect(lambda i: self._send(key, w.itemData(i)))
         self.grid.addWidget(w, r, col, 1, span)
         self._steps[key] = w
@@ -228,7 +228,7 @@ class CanonPicturePanel(QWidget):
 
         self._steps[key] = (s, raw, 1 if choices is not None else STEPPED.get(key, 1))
         # connected after setRange, so the range clamping the start value never sends anything
-        s.valueChanged.connect(lambda i: (val.setText(_text(fmt, raw(i))), self._send(key, raw(i))))
+        s.valueChanged.connect(lambda i: (val.setText(value_text(fmt, raw(i))), self._send(key, raw(i))))
 
         def show(v):
             if s.isSliderDown():
@@ -245,7 +245,7 @@ class CanonPicturePanel(QWidget):
             s.blockSignals(True)
             s.setValue(i)
             s.blockSignals(False)
-            val.setText(_text(fmt, raw(i)))
+            val.setText(value_text(fmt, raw(i)))
 
         return s, show, raw
 
@@ -267,7 +267,7 @@ class CanonPicturePanel(QWidget):
         if not s.isEnabled():
             return f"{title} is on Auto"
         s.setValue(s.value() + direction * step)  # valueChanged sends it
-        return f"{title}: {_text(fmt, raw(s.value()))}"
+        return f"{title}: {value_text(fmt, raw(s.value()))}"
 
     def _send(self, key, value):
         if self.api is not None:

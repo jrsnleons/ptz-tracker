@@ -4,7 +4,9 @@ One CanonClient per camera owns everything that goes over it:
 - a session (GET /-wvhttp-01-/open, then s=<id> on every request), logging in when a user name is set. It opens on
   the first command, so reading the position alone (which works without one) never takes control from RCCA;
 - one poll thread: the position (c.1.pan / tilt / zoom, 1/100 degree) every `interval`, and the whole info list
-  (presets, picture values and their .min / .max / .list ranges) every FULL_EVERY seconds;
+  (presets, picture values and their .min / .max / .list ranges) every FULL_EVERY seconds. The whole list is read
+  without the session, so it is what the camera really has: with one, the camera leaves out what our own commands
+  changed (a preset's stored gain) and what it didn't take (a gain it answered OK to but ignored);
 - one writer thread: commands queue by group, and only the newest command per group is sent, so a burst of slider
   moves can't arrive out of order and a held key never builds a backlog.
 
@@ -65,9 +67,12 @@ def zoom_wire(v, zmax=15, zmin=0):
 class CanonClient:
     BASE = "-wvhttp-01-"
     FULL_EVERY = 2.0  # seconds between full info reads (presets, picture values)
+    SETTLE = 1.0  # shortcut: a guess at how long the camera may still report the old value after a picture change
 
-    def __init__(self, host, user="", password="", interval=0.08, on_state=None):
-        self.host, self.interval, self.on_state = host, interval, on_state
+    def __init__(self, host, user="", password="", interval=0.08, on_state=None, on_kept=None):
+        """on_state(info): the whole info list. on_kept(key, value): the camera didn't take our picture change; what it
+        has instead. Both come from the poll thread."""
+        self.host, self.interval, self.on_state, self.on_kept = host, interval, on_state, on_kept
         handlers = []
         if user:
             mgr = urllib.request.HTTPPasswordMgrWithDefaultRealm()
@@ -88,6 +93,7 @@ class CanonClient:
         self.error = None
         self._lock = threading.Lock()
         self._pending = {}  # group -> (path, params); newest wins
+        self._sets = {}  # info key -> (value, when it was answered or lost, inf until then): our picture changes, not confirmed yet
         self.failed = set()  # groups whose last command did not get through
         self._wake = threading.Event()
         self._run = True
@@ -96,9 +102,9 @@ class CanonClient:
             t.start()
 
     # ---------------- HTTP
-    def _get(self, path, params=None, timeout=2.0):
+    def _get(self, path, params=None, timeout=2.0, session=True):
         q = dict(params or {})
-        if self.sid and path != "open":
+        if self.sid and session and path != "open":
             q["s"] = self.sid
         target = f"/{self.BASE}/{path}" + (f"?{urllib.parse.urlencode(q)}" if q else "")
         if self._digest:  # urllib answers the Digest challenge, but opens a new connection every time
@@ -165,13 +171,26 @@ class CanonClient:
         if not self.sid:
             self._open_after = time.monotonic() + self.OPEN_RETRY
 
-    def _info(self, items=None):
+    def _info(self, items=None, session=True):
         try:
-            return parse(self._get("info", {"item": items} if items else None))
+            return parse(self._get("info", {"item": items} if items else None, session=session))
         except urllib.error.HTTPError as e:
             if e.code == 404:  # older firmware: only the .cgi name (what 1.4 used)
-                return parse(self._get("info.cgi", {"item": items} if items else None))
+                return parse(self._get("info.cgi", {"item": items} if items else None, session=session))
             raise
+
+    def _confirm(self, new, asked):
+        """Our own picture changes against a whole info list asked for at `asked` (lock held). A change too fresh to show
+        there yet is left out of `new`; otherwise the camera's value stands. Returns the changes it didn't take."""
+        kept = []
+        for k, (value, when) in list(self._sets.items()):
+            if asked - when < self.SETTLE:
+                new.pop(k, None)
+                continue
+            del self._sets[k]
+            if new.get(k, value) != value:
+                kept.append((k.removeprefix("c.1."), new[k]))
+        return kept
 
     # ---------------- threads
     def _poll_loop(self):
@@ -180,25 +199,31 @@ class CanonClient:
             try:
                 now = time.monotonic()
                 if now >= next_full:
-                    # merge, don't replace: once a session is open, the CR-N300 answers info with only the items that
-                    # changed since the session's last read, so a plain replace dropped every .list / .min / .max range
-                    # and the picture panel lost its controls a couple of seconds after connecting
-                    new = self._info()
+                    # without the session: with one, the CR-N300 answers info with only the items that changed since the
+                    # session's last read, and never says what our own commands changed. Merged, not replaced, so an
+                    # item one reply leaves out (a .list / .min / .max range) doesn't take its control off the panel
+                    new = self._info(session=False)
                     with self._lock:
                         have_names = any(k.startswith("p.") and k.endswith(".name.utf8") for k in {**self.state, **new})
                     if not have_names:
                         # shortcut: the plain list may leave the preset names (p.N.name.utf8, as RCCA reads them) out; ask for the
                         # preset items too. Drop once canon_probe shows the real list.
                         try:
-                            new.update(self._info("p"))
+                            new.update(self._info("p", session=False))
                         except Exception:
                             pass
                     with self._lock:  # update in place: the writer thread may have recorded a set meanwhile
+                        kept = self._confirm(new, now)
                         self.state.update(new)
-                        full = dict(self.state)
+                        # a change still on its way shows as asked, or the slider would jump back under the user's hand
+                        full = {**self.state, **{k: v for k, (v, _) in self._sets.items()}}
                     next_full = now + self.FULL_EVERY
                     if self.on_state:
-                        self.on_state(dict(full))
+                        self.on_state(full)
+                    for key, value in kept:
+                        log.info("the camera kept %s at %s", key, value)
+                        if self.on_kept:
+                            self.on_kept(key, value)
                 # merge this reply too: with a session open the camera reports each change once, to whichever info
                 # call comes next (nearly always this one, whatever items it asked for), and a still camera's
                 # pan/tilt/zoom are left out
@@ -241,11 +266,18 @@ class CanonClient:
                             newer = group in self._pending
                         if newer or "stop" not in params.values():  # only a lost stop is worth a retry
                             break
+                if group.startswith("set:"):  # answered or lost: once it has settled, the camera's own list decides
+                    with self._lock:
+                        for k, v in params.items():
+                            if self._sets.get(f"c.1.{k}", ("",))[0] == str(v):  # not when a newer value waits
+                                self._sets[f"c.1.{k}"] = (str(v), time.monotonic())
 
     def send(self, group, params, path="control"):
         """Queues a command; a newer one in the same group replaces it if it hasn't gone out yet."""
         with self._lock:
             self._pending[group] = (path, params)
+            if group.startswith("set:"):
+                self._sets.update({f"c.1.{k}": (str(v), math.inf) for k, v in params.items()})
         self._wake.set()
 
     def close(self):

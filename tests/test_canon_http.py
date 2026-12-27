@@ -26,6 +26,7 @@ INFO = {
     "c.1.pan.speed.min": "12", "c.1.tilt.speed.min": "12", "c.1.zoom.speed.max": "15", "c.1.zoom.speed.min": "0",
     "p.1.name.utf8": "Pulpit", "p.2.name.utf8": "Choir", "p.ptzspeed.min": "1", "p.ptzspeed.max": "100",
     "p.ptzspeed.saved.list": "on,off", "c.1.me.brightness": "0", "c.1.me.brightness.min": "-12", "c.1.me.brightness.max": "12",
+    "c.1.me.gain": "40", "c.1.me.gain.min": "0", "c.1.me.gain.max": "360",
 }  # fmt: skip
 
 
@@ -41,6 +42,10 @@ class Camera(http.server.BaseHTTPRequestHandler):
     diffs = False  # like the CR-N300: with a session, info after the first read sends only what changed
     full_sent = set()  # sessions that have had their full info list
     once = {}  # like the CR-N300: a change goes once to whichever info read comes next, whatever it asked for
+    ignores = set()  # picture keys the camera answers OK for but doesn't change
+    fail_sets = False  # picture changes get an error instead of an answer
+    lag = 0.0  # seconds before a picture change shows in the info list
+    preset = {}  # picture values a preset recall brings back; like our own changes, never reported to our session
 
     def do_GET(self):
         Camera.ports.add(self.client_address[1])
@@ -75,8 +80,14 @@ class Camera(http.server.BaseHTTPRequestHandler):
             Camera.fail_stops -= 1  # a stop that doesn't get through
             self.send_error(500)
             return
+        elif path == "control" and Camera.fail_sets and "me.gain" in q:
+            self.send_error(500)
+            return
         elif path in ("control", "preset/set", "close"):
             time.sleep(Camera.slow_control)
+            new = Camera.preset if "p" in q else {f"c.1.{k}": v for k, v in q.items() if k not in Camera.ignores}
+            new = {k: v for k, v in new.items() if path == "control" and k in INFO and k not in ("c.1.pan", "c.1.tilt", "c.1.zoom")}
+            threading.Timer(Camera.lag, INFO.update, [new]).start() if Camera.lag else INFO.update(new)
             body = "OK\n"
         else:
             self.send_error(404)
@@ -246,11 +257,71 @@ def main():
     c5.interval = 1.0  # the position poll waits; the full poll comes first
     c5.FULL_EVERY = 0.0
     time.sleep(1.1)
+    INFO.update({"c.1.pan": "-2000", "c.1.zoom": "3000"})
     Camera.once = {"c.1.pan": "-2000", "c.1.zoom": "3000"}
     check("a move reported to the full poll still updates the position",
           wait(lambda: c5.latest(5.0) is not None and c5.latest(5.0).pan == -20.0 and c5.latest(5.0).hfov == 30.0),
           c5.latest(5.0))  # fmt: skip
     c5.close()
+    time.sleep(0.4)
+
+    # picture values: what the app shows is what the camera has, not what the app asked for
+    gain = "c.1.me.gain"
+    states6 = []
+    kept = []
+    c6 = ch.CanonClient(host, interval=0.02, on_state=states6.append, on_kept=lambda k, v: kept.append((k, v)))
+    c6.FULL_EVERY = 0.1
+    cam6 = ch.CanonAPI(c6)
+    cam6.pan_tilt(0.5, 0)  # opens the session
+    wait(lambda: c6.sid and c6.value(gain) == "40")
+    Camera.lag = 0.3  # the camera takes a moment to show the change
+    n = len(states6)
+    cam6.set("me.gain", 80)
+    wait(lambda: any(d[gain] == "80" for d in states6[n:]))
+    time.sleep(1.5)
+    seen = [d[gain] for d in states6[n:]]
+    check("a gain change shows at once and doesn't jump back meanwhile", "80" in seen and "40" not in seen[seen.index("80"):] and seen[-1] == "80", seen)
+    Camera.lag = 0.0
+    Camera.slow_control = 0.4  # a slow camera, the + key pressed again while the last change is still on its way
+    n = len(states6)
+    cam6.set("me.gain", 90)
+    time.sleep(0.1)
+    cam6.set("me.gain", 100)
+    time.sleep(1.5)
+    seen = [d[gain] for d in states6[n + 1:]]
+    check("changes still on their way are not undone on screen", "80" not in seen and seen[-1] == "100", seen)
+    Camera.slow_control = 0.0
+    c6.COMMAND_TIMEOUT = 3.0
+    Camera.slow_control = 1.6  # longer than SETTLE: not judged before it has got through
+    n = len(states6)
+    cam6.set("me.gain", 120)
+    time.sleep(0.1)
+    Camera.slow_control = 0.0
+    wait(lambda: INFO[gain] == "120")
+    time.sleep(1.2)
+    seen = [d[gain] for d in states6[n + 1:]]
+    check("a very slow answer: the change stays on screen", set(seen) == {"120"}, seen)
+    check("changes the camera took are not reported as refused", not kept, kept)
+    INFO[gain] = "100"
+    wait(lambda: states6[-1][gain] == "100")
+    Camera.ignores = {"me.gain"}
+    cam6.set("me.gain", 150)
+    check("a change the camera answers OK to but ignores: the app goes back to the camera's value",
+          wait(lambda: states6[-1][gain] == "150") and wait(lambda: states6[-1][gain] == "100"), states6[-1][gain])  # fmt: skip
+    check("and it is reported once, with the camera's value", kept == [("me.gain", "100")], kept)
+    Camera.ignores = set()
+    kept.clear()
+    Camera.fail_sets = True
+    cam6.set("me.gain", 150)
+    check("a change that gets lost: back to the camera's value and reported", wait(lambda: kept == [("me.gain", "100")]) and states6[-1][gain] == "100", (kept, states6[-1][gain]))
+    Camera.fail_sets = False
+    cam6.set("me.gain", 150)
+    wait(lambda: INFO[gain] == "150")
+    time.sleep(1.2)
+    Camera.preset = {gain: "40"}
+    cam6.recall_preset(2)
+    check("a preset that brings its own gain back: the app follows", wait(lambda: states6[-1][gain] == "40"), states6[-1][gain])
+    c6.close()
     Camera.diffs = False
     time.sleep(0.2)
     srv.shutdown()

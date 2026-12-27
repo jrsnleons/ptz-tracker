@@ -164,6 +164,8 @@ def main():
     w.cfg["preset_names"].pop("4", None)
     w._canon_update({"p.4.name.utf8": "Lectern", "p.5.name.utf8": "Choir"})
     check("the camera's preset names show on the grid", "Lectern" in w.preset_btns[3].text() and w.preset_name(5) == "Choir", w.preset_btns[3].text())
+    w.canon_kept.emit("me.gain", "40")
+    check("a picture change the camera didn't take is said in plain words", w.view._toast[0] == "The camera kept Gain at 4 dB", w.view._toast)
     w._set_preset_name(5, "Band")
     check("a name given here wins over the camera's", w.preset_name(5) == "Band" and "Band" in w.preset_btns[4].text())
     w._set_preset_speed(4, 30)
