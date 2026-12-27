@@ -1,6 +1,9 @@
-## PTZ Tracker 1.7.0
+## PTZ Tracker 1.7.1
 
 ### What's new
+- **Picture settings show what the camera really has.** The app could say 15 dB of gain while the camera was still at 4 dB: when the camera ignored a change, or when a preset brought its own gain back. The app now reads the real values from the camera every 2 seconds, for every picture setting. If the camera didn't take a change, the control goes back and a note says so, for example "The camera kept Gain at 4 dB".
+
+### In 1.7.0
 - **Switch OBS scenes from your phone.** The phone remote has a *Scenes* tab with a button for every OBS scene, like the OBS Blade app. Tap one and OBS switches to it; the live scene is marked in red and follows changes made in OBS too. It works without *Take control*, so one person can drive the camera while another switches scenes. To turn it on, type the OBS address and password in *Settings → Switcher* and switch on *Let phones switch OBS scenes* (off by default; it applies to every paired phone).
 - **OBS connects on the first try.** The connection sometimes failed at first and only came back 5 seconds later. This also affected chapter times.
 
